@@ -1,0 +1,23 @@
+# Node.js
+node_modules/
+dist/
+npm-debug.log
+
+# Go
+*.exe
+*.out
+
+# Java/Spring Boot
+*.class
+target/
+
+# IDE files
+*.idea/
+*.vscode/
+*.DS_Store
+
+# Others you want to ignore
+.env
+*.log
+/__pycache__/
+*.pyc
