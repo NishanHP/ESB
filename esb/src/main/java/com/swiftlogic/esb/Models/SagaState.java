@@ -24,13 +24,15 @@ public class SagaState {
     @Column(name = "saga_id")
     private String sagaId;
 
-    @Column(name = "order_id")
+    // One saga per order. The database rejects a second one, even from another ESB instance.
+    @Column(name = "order_id", nullable = false, unique = true)
     private String orderId;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status")
     private SagaStatus status;
 
+    // The last step that finished successfully
     @Enumerated(EnumType.STRING)
     @Column(name = "current_step")
     private SagaStep currentStep;
@@ -52,6 +54,24 @@ public class SagaState {
     @Column(name = "failed_step")
     private String failedStep;
 
-    @Column(name = "error_message")
+    @Column(name = "error_message", length = 1000)
     private String errorMessage;
+
+    // Stops two ESB instances from overwriting each other's updates
+    @Version
+    @Column(name = "version")
+    private Long version;
+
+    public boolean hasCompleted(SagaStep step) {
+        return currentStep != null && currentStep.compareTo(step) >= 0;
+    }
+
+    public boolean hasFailed() {
+        return failedAt != null;
+    }
+
+    /** True once every step is undone. CMS is always the last one. */
+    public boolean isRolledBack() {
+        return status == SagaStatus.CMS_COMPENSATED;
+    }
 }

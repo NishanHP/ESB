@@ -61,9 +61,7 @@ dependencies {
 	implementation("com.google.protobuf:protobuf-java:3.24.4")
 
 	implementation("org.springframework.boot:spring-boot-starter-data-jpa")
-	runtimeOnly("com.h2database:h2")
-	testImplementation("org.springframework.boot:spring-boot-starter-test")
-	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+	runtimeOnly("org.postgresql:postgresql")
 
 	// Lombok with explicit version
 	compileOnly("org.projectlombok:lombok:1.18.30")
@@ -74,6 +72,7 @@ dependencies {
 	testImplementation("org.springframework.integration:spring-integration-test")
 	testImplementation("org.springframework.kafka:spring-kafka-test")
 	testImplementation("org.springframework.security:spring-security-test")
+	testRuntimeOnly("com.h2database:h2")
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

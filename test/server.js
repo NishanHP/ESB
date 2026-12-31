@@ -44,7 +44,7 @@ app.post('/test-order', async (req, res) => {
         );
         
         // Send message to Kafka
-        const result = await producer.sendMessage('new-order', `ORDER_${Date.now()}`, integrationMessage);
+        const result = await producer.sendMessage('new-order', String(orderData.orderId), integrationMessage);
         
         res.status(200).json({
             success: true,

@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 import logging
@@ -29,7 +29,10 @@ class Package(BaseModel):
             ]
         }
 
-app.get("/")
+# In-memory store, cleared when the server restarts
+packages = {}
+
+@app.get("/")
 def root():
     return {"message": "WMS Server is running!"}
 
@@ -45,6 +48,7 @@ def create_package(package: Package):
         dict: A success message and the received package data.
     """
     logger.info(f"Received package: {package}")
+    packages[(package.orderId, package.packageId)] = package
     return {"message": "Package created successfully", "package": package}
 
 @app.post("/wms/packages/status")
@@ -60,3 +64,14 @@ def update_package_status(package: Package):
     """
     logger.info(f"Updating package status: {package}")
     return {"message": "Package status updated successfully", "package": package}
+
+@app.delete("/wms/packages/{order_id}")
+def remove_packages(order_id: str):
+    """Remove all of an order's packages. Returns 404 if it has none."""
+    keys = [key for key in packages if key[0] == order_id]
+    if not keys:
+        raise HTTPException(status_code=404, detail="No packages for this order")
+    for key in keys:
+        del packages[key]
+    logger.info(f"Removed {len(keys)} package(s) for order: {order_id}")
+    return {"message": "Packages removed successfully", "orderId": order_id}

@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 import logging
@@ -28,6 +28,9 @@ class Order(BaseModel):
         }
 
 
+# In-memory store, cleared when the server restarts
+orders = {}
+
 @app.get("/")
 def root():
     return {"message": "CMS Server is running!"}
@@ -44,6 +47,7 @@ def create_order(order: Order):
         dict: A success message and the received order data.
     """
     logger.info(f"Received order: {order}")
+    orders[order.orderId] = order
     return {"message": "Order created successfully", "order": order}
 
 @app.post("/cms/orders/update")
@@ -59,3 +63,11 @@ def update_order(order: Order):
     """
     logger.info(f"Updating order: {order}")
     return {"message": "Order updated successfully", "order": order}
+
+@app.delete("/cms/orders/{order_id}")
+def cancel_order(order_id: str):
+    """Cancel an order. Returns 404 if it doesn't exist."""
+    if orders.pop(order_id, None) is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    logger.info(f"Cancelled order: {order_id}")
+    return {"message": "Order cancelled successfully", "orderId": order_id}

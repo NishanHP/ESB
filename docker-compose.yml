@@ -1,0 +1,67 @@
+# Everything the ESB needs, for local development only.
+# The ESB itself runs from IntelliJ or with gradlew bootRun.
+x-mock-healthcheck: &mock-healthcheck
+  test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/')"]
+  interval: 5s
+  timeout: 5s
+  retries: 10
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: esb
+      POSTGRES_USER: esb
+      POSTGRES_PASSWORD: esb
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - esb-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U esb -d esb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # The image's default settings run one broker, advertised as localhost:9092.
+  # Messages are lost on "docker compose down", but kept on "stop".
+  kafka:
+    image: apache/kafka:3.9.1
+    ports:
+      - "127.0.0.1:9092:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 15s
+
+  cms:
+    build:
+      context: ./externals
+      args:
+        SERVICE: CMS
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck: *mock-healthcheck
+
+  wms:
+    build:
+      context: ./externals
+      args:
+        SERVICE: WMS
+    ports:
+      - "127.0.0.1:8002:8000"
+    healthcheck: *mock-healthcheck
+
+  ros:
+    build:
+      context: ./externals
+      args:
+        SERVICE: ROS
+    ports:
+      - "127.0.0.1:8003:8000"
+    healthcheck: *mock-healthcheck
+
+volumes:
+  esb-postgres:
