@@ -5,11 +5,12 @@ import com.swiftlogic.esb.Exceptions.NonRetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.RetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.ServiceOutageException;
 import com.swiftlogic.esb.Models.Order;
-import com.swiftlogic.esb.Models.Package;
-import com.swiftlogic.esb.grpc.AddPackagesRequest;
-import com.swiftlogic.esb.grpc.AddPackagesResponse;
+import com.swiftlogic.esb.Models.OrderItem;
+import com.swiftlogic.esb.grpc.AddOrderRequest;
+import com.swiftlogic.esb.grpc.AddOrderResponse;
 import com.swiftlogic.esb.grpc.CancelOrderRequest;
 import com.swiftlogic.esb.grpc.CancelOrderResponse;
+import com.swiftlogic.esb.grpc.PickItem;
 import com.swiftlogic.esb.grpc.WmsGatewayGrpc;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
@@ -24,6 +25,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -53,20 +55,20 @@ class WmsAdaptorClientTest {
 
     @Test
     void sendsTheWholeOrderInOneCall() {
-        wms.addPackages(order());
+        wms.addOrder(order());
 
         assertThat(gateway.received.getOrderId()).isEqualTo("O1");
         assertThat(gateway.received.getCustomerId()).isEqualTo("C1");
-        assertThat(gateway.received.getPackagesList()).extracting("packageId").containsExactly("P1", "P2");
-        assertThat(gateway.received.getPackages(0).getWeight()).isEqualTo(2.5);
-        assertThat(gateway.received.getPackages(1).hasWeight()).isFalse();
+        assertThat(gateway.received.getItemsList()).containsExactly(
+                PickItem.newBuilder().setItemId("I1").setName("Laptop").setQuantity(1).build(),
+                PickItem.newBuilder().setItemId("I2").setName("Cable").setQuantity(2).build());
     }
 
     @ParameterizedTest
     @EnumSource(value = Status.Code.class, names = {"UNAVAILABLE", "DEADLINE_EXCEEDED"})
     void outagesAreReportedAsOutages(Status.Code code) {
         gateway.answer = code.toStatus();
-        assertThatThrownBy(() -> wms.addPackages(order())).isInstanceOf(ServiceOutageException.class);
+        assertThatThrownBy(() -> wms.addOrder(order())).isInstanceOf(ServiceOutageException.class);
     }
 
     @Test
@@ -79,7 +81,7 @@ class WmsAdaptorClientTest {
     @Test
     void otherErrorsAreRetriedButAreNotAnOutage() {
         gateway.answer = Status.INTERNAL;
-        assertThatThrownBy(() -> wms.addPackages(order())).isExactlyInstanceOf(RetryableIntegrationException.class);
+        assertThatThrownBy(() -> wms.addOrder(order())).isExactlyInstanceOf(RetryableIntegrationException.class);
     }
 
     @Test
@@ -95,19 +97,19 @@ class WmsAdaptorClientTest {
     }
 
     private static Order order() {
-        return Order.builder().orderId("O1").customerId("C1").packages(List.of(
-                Package.builder().packageId("P1").weight(2.5).build(),
-                Package.builder().packageId("P2").build())).build();
+        return Order.builder().orderId("O1").customerId("C1").items(List.of(
+                new OrderItem("I1", "Laptop", 1, BigDecimal.TEN),
+                new OrderItem("I2", "Cable", 2, BigDecimal.ONE))).build();
     }
 
     private static class FakeGateway extends WmsGatewayGrpc.WmsGatewayImplBase {
         private volatile Status answer = Status.OK;
-        private volatile AddPackagesRequest received;
+        private volatile AddOrderRequest received;
 
         @Override
-        public void addPackages(AddPackagesRequest request, StreamObserver<AddPackagesResponse> response) {
+        public void addOrder(AddOrderRequest request, StreamObserver<AddOrderResponse> response) {
             received = request;
-            reply(response, AddPackagesResponse.getDefaultInstance());
+            reply(response, AddOrderResponse.getDefaultInstance());
         }
 
         @Override

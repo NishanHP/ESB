@@ -8,7 +8,7 @@ import (
 
 // Message types and reply statuses of the WMS protocol.
 const (
-	typeAddPackages = "ADD_PACKAGES"
+	typeAddOrder    = "ADD_ORDER"
 	typeCancelOrder = "CANCEL_ORDER"
 	typeOrderReady  = "ORDER_READY"
 
@@ -23,15 +23,22 @@ type message struct {
 	Type       string       `json:"type,omitempty"`
 	OrderID    string       `json:"orderId,omitempty"`
 	CustomerID string       `json:"customerId,omitempty"`
+	Items      []wmsItem    `json:"items,omitempty"`
 	Packages   []wmsPackage `json:"packages,omitempty"`
 	Status     string       `json:"status,omitempty"` // replies only
 	Message    string       `json:"message,omitempty"`
 }
 
+type wmsItem struct {
+	ItemID   string `json:"itemId"`
+	Name     string `json:"name"`
+	Quantity int32  `json:"quantity"`
+}
+
 type wmsPackage struct {
-	PackageID  string   `json:"packageId"`
-	Weight     *float64 `json:"weight,omitempty"`
-	Dimensions *string  `json:"dimensions,omitempty"`
+	PackageID  string  `json:"packageId"`
+	WeightKg   float64 `json:"weightKg"`
+	Dimensions string  `json:"dimensions"`
 }
 
 func readMessage(r io.Reader) (message, error) {

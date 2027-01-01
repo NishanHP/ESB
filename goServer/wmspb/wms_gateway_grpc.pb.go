@@ -22,7 +22,7 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	WmsGateway_AddPackages_FullMethodName = "/swiftlogistics.wms.v1.WmsGateway/AddPackages"
+	WmsGateway_AddOrder_FullMethodName    = "/swiftlogistics.wms.v1.WmsGateway/AddOrder"
 	WmsGateway_CancelOrder_FullMethodName = "/swiftlogistics.wms.v1.WmsGateway/CancelOrder"
 )
 
@@ -34,7 +34,7 @@ const (
 // Errors: UNAVAILABLE or DEADLINE_EXCEEDED if the WMS can't be reached, FAILED_PRECONDITION if it
 // refuses, NOT_FOUND if it doesn't know the order, INTERNAL for anything else.
 type WmsGatewayClient interface {
-	AddPackages(ctx context.Context, in *AddPackagesRequest, opts ...grpc.CallOption) (*AddPackagesResponse, error)
+	AddOrder(ctx context.Context, in *AddOrderRequest, opts ...grpc.CallOption) (*AddOrderResponse, error)
 	CancelOrder(ctx context.Context, in *CancelOrderRequest, opts ...grpc.CallOption) (*CancelOrderResponse, error)
 }
 
@@ -46,10 +46,10 @@ func NewWmsGatewayClient(cc grpc.ClientConnInterface) WmsGatewayClient {
 	return &wmsGatewayClient{cc}
 }
 
-func (c *wmsGatewayClient) AddPackages(ctx context.Context, in *AddPackagesRequest, opts ...grpc.CallOption) (*AddPackagesResponse, error) {
+func (c *wmsGatewayClient) AddOrder(ctx context.Context, in *AddOrderRequest, opts ...grpc.CallOption) (*AddOrderResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(AddPackagesResponse)
-	err := c.cc.Invoke(ctx, WmsGateway_AddPackages_FullMethodName, in, out, cOpts...)
+	out := new(AddOrderResponse)
+	err := c.cc.Invoke(ctx, WmsGateway_AddOrder_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +74,7 @@ func (c *wmsGatewayClient) CancelOrder(ctx context.Context, in *CancelOrderReque
 // Errors: UNAVAILABLE or DEADLINE_EXCEEDED if the WMS can't be reached, FAILED_PRECONDITION if it
 // refuses, NOT_FOUND if it doesn't know the order, INTERNAL for anything else.
 type WmsGatewayServer interface {
-	AddPackages(context.Context, *AddPackagesRequest) (*AddPackagesResponse, error)
+	AddOrder(context.Context, *AddOrderRequest) (*AddOrderResponse, error)
 	CancelOrder(context.Context, *CancelOrderRequest) (*CancelOrderResponse, error)
 	mustEmbedUnimplementedWmsGatewayServer()
 }
@@ -86,8 +86,8 @@ type WmsGatewayServer interface {
 // pointer dereference when methods are called.
 type UnimplementedWmsGatewayServer struct{}
 
-func (UnimplementedWmsGatewayServer) AddPackages(context.Context, *AddPackagesRequest) (*AddPackagesResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method AddPackages not implemented")
+func (UnimplementedWmsGatewayServer) AddOrder(context.Context, *AddOrderRequest) (*AddOrderResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method AddOrder not implemented")
 }
 func (UnimplementedWmsGatewayServer) CancelOrder(context.Context, *CancelOrderRequest) (*CancelOrderResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CancelOrder not implemented")
@@ -113,20 +113,20 @@ func RegisterWmsGatewayServer(s grpc.ServiceRegistrar, srv WmsGatewayServer) {
 	s.RegisterService(&WmsGateway_ServiceDesc, srv)
 }
 
-func _WmsGateway_AddPackages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(AddPackagesRequest)
+func _WmsGateway_AddOrder_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddOrderRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(WmsGatewayServer).AddPackages(ctx, in)
+		return srv.(WmsGatewayServer).AddOrder(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: WmsGateway_AddPackages_FullMethodName,
+		FullMethod: WmsGateway_AddOrder_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(WmsGatewayServer).AddPackages(ctx, req.(*AddPackagesRequest))
+		return srv.(WmsGatewayServer).AddOrder(ctx, req.(*AddOrderRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -157,8 +157,8 @@ var WmsGateway_ServiceDesc = grpc.ServiceDesc{
 	HandlerType: (*WmsGatewayServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
-			MethodName: "AddPackages",
-			Handler:    _WmsGateway_AddPackages_Handler,
+			MethodName: "AddOrder",
+			Handler:    _WmsGateway_AddOrder_Handler,
 		},
 		{
 			MethodName: "CancelOrder",

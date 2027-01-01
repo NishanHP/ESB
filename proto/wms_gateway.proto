@@ -12,7 +12,7 @@ option java_multiple_files = true;
 // Errors: UNAVAILABLE or DEADLINE_EXCEEDED if the WMS can't be reached, FAILED_PRECONDITION if it
 // refuses, NOT_FOUND if it doesn't know the order, INTERNAL for anything else.
 service WmsGateway {
-  rpc AddPackages(AddPackagesRequest) returns (AddPackagesResponse);
+  rpc AddOrder(AddOrderRequest) returns (AddOrderResponse);
   rpc CancelOrder(CancelOrderRequest) returns (CancelOrderResponse);
 }
 
@@ -22,19 +22,20 @@ service WarehouseEvents {
   rpc OrderReady(OrderReadyRequest) returns (OrderReadyResponse);
 }
 
-message AddPackagesRequest {
+// The warehouse decides how to pack the items.
+message AddOrderRequest {
   string order_id = 1;
   string customer_id = 2;
-  repeated PackageItem packages = 3;
+  repeated PickItem items = 3;
 }
 
-message PackageItem {
-  string package_id = 1;
-  optional double weight = 2;
-  optional string dimensions = 3;
+message PickItem {
+  string item_id = 1;
+  string name = 2;
+  int32 quantity = 3;
 }
 
-message AddPackagesResponse {}
+message AddOrderResponse {}
 
 message CancelOrderRequest {
   string order_id = 1;
@@ -44,6 +45,13 @@ message CancelOrderResponse {}
 
 message OrderReadyRequest {
   string order_id = 1;
+  repeated PackedParcel packages = 2;
+}
+
+message PackedParcel {
+  string package_id = 1;
+  double weight_kg = 2;
+  string dimensions = 3; // in cm, such as 40x30x10
 }
 
 message OrderReadyResponse {}

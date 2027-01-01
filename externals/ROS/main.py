@@ -18,9 +18,15 @@ class DeliveryPoint(BaseModel):
     longitude: float
     notes: Optional[str] = None
 
+class Package(BaseModel):
+    packageId: str
+    weightKg: float
+    dimensions: str
+
 class Order(BaseModel):
     orderId: str
     address: str
+    packages: list[Package]
 
 # Create the FastAPI application instance.
 app = FastAPI(
@@ -40,7 +46,7 @@ async def add_delivery_points(order: Order):
     It receives an 'Order' object and processes the delivery points.
     """
     print(f"Received request to add delivery points for Order ID: {order.orderId}")
-    delivery_points[order.orderId] = order.address
+    delivery_points[order.orderId] = order
 
     return {"message": "Delivery points received successfully."}
 
@@ -54,6 +60,14 @@ async def optimize_routes(order: Order):
     print(f"Received request to optimize routes for Order ID: {order.orderId}")
 
     return {"message": "Route optimization process started successfully."}
+
+
+@app.get("/ros/delivery-points/{order_id}")
+async def get_delivery_point(order_id: str):
+    """Return where an order goes and what to load."""
+    if order_id not in delivery_points:
+        raise HTTPException(status_code=404, detail="No delivery points for this order")
+    return delivery_points[order_id]
 
 
 @app.delete("/ros/delivery-points/{order_id}")

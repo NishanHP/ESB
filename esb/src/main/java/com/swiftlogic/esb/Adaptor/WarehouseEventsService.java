@@ -2,6 +2,7 @@ package com.swiftlogic.esb.Adaptor;
 
 import com.swiftlogic.esb.Models.IntegrationMessage;
 import com.swiftlogic.esb.Models.OrderReadyEvent;
+import com.swiftlogic.esb.Models.Package;
 import com.swiftlogic.esb.grpc.OrderReadyRequest;
 import com.swiftlogic.esb.grpc.OrderReadyResponse;
 import com.swiftlogic.esb.grpc.WarehouseEventsGrpc;
@@ -13,6 +14,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -38,10 +40,14 @@ public class WarehouseEventsService extends WarehouseEventsGrpc.WarehouseEventsI
     @Override
     public void orderReady(OrderReadyRequest request, StreamObserver<OrderReadyResponse> response) {
         String orderId = request.getOrderId();
-        if (orderId.isBlank()) {
-            response.onError(Status.INVALID_ARGUMENT.withDescription("order_id is required").asRuntimeException());
+        if (orderId.isBlank() || request.getPackagesCount() == 0) {
+            response.onError(Status.INVALID_ARGUMENT
+                    .withDescription("order_id and packages are required").asRuntimeException());
             return;
         }
+        List<Package> packages = request.getPackagesList().stream()
+                .map(p -> new Package(p.getPackageId(), p.getWeightKg(), p.getDimensions()))
+                .toList();
         try {
             kafkaTemplate.send(orderReadyTopic, orderId, IntegrationMessage.<OrderReadyEvent>builder()
                     .messageId(UUID.randomUUID().toString())
@@ -50,7 +56,7 @@ public class WarehouseEventsService extends WarehouseEventsGrpc.WarehouseEventsI
                     .source("WMS")
                     .destination("ESB")
                     .timestamp(Instant.now())
-                    .payload(new OrderReadyEvent(orderId))
+                    .payload(new OrderReadyEvent(orderId, packages))
                     .build()).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (Exception e) {
             if (e instanceof InterruptedException) {

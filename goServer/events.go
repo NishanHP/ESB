@@ -67,9 +67,16 @@ func (s *eventServer) process(event message) message {
 		return message{Status: statusRejected, Message: "unknown type " + event.Type}
 	}
 
+	packages := make([]*wmspb.PackedParcel, 0, len(event.Packages))
+	for _, p := range event.Packages {
+		packages = append(packages, &wmspb.PackedParcel{
+			PackageId: p.PackageID, WeightKg: p.WeightKg, Dimensions: p.Dimensions,
+		})
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
-	_, err := s.esb.OrderReady(ctx, &wmspb.OrderReadyRequest{OrderId: event.OrderID})
+	_, err := s.esb.OrderReady(ctx, &wmspb.OrderReadyRequest{OrderId: event.OrderID, Packages: packages})
 	log.Printf("%s %s: %s", event.Type, event.OrderID, status.Code(err))
 
 	switch status.Code(err) {

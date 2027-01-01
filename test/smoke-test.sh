@@ -8,14 +8,15 @@ export MSYS_NO_PATHCONV=1 # keeps Git Bash on Windows from rewriting the paths u
 run="$(date +%s)"
 
 send_order() {
-  local payload='{"orderId":"'"$1"'","customerId":"C1","customerAddress":"1 Main St","packages":[{"packageId":"PKG1","weight":2.5}]}'
+  local payload='{"orderId":"'"$1"'","customerId":"C1","customerAddress":"1 Main St","items":[{"itemId":"LAPTOP-1","name":"Laptop","quantity":1,"unitPrice":250000},{"itemId":"CABLE-1","name":"USB-C cable","quantity":2,"unitPrice":1500}],"totalAmount":253000,"currency":"LKR"}'
   echo '{"correlationId":"'"$1"'","payload":'"$payload"'}' |
     docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh \
       --bootstrap-server localhost:9092 --topic new-order
 }
 
 mark_packed() {
-  curl --fail --silent --show-error --request POST "http://localhost:8002/orders/$1/ready"
+  curl --fail --silent --show-error --request POST "http://localhost:8002/orders/$1/ready" \
+    --header "Content-Type: application/json" --data '{"packages":[{"weightKg":3.2,"dimensions":"40x30x10"}]}'
   echo
 }
 
@@ -39,12 +40,20 @@ wait_for() {
   exit 1
 }
 
-echo "--- An order is placed, packed and routed"
+echo "--- An order is placed, packed and routed to the customer's new address"
 order="SMOKE-$run-1"
 send_order "$order"
 wait_for "$order" WMS_ADD_PACKAGE 90 # includes the time the ESB needs to start
+curl --fail --silent --show-error --output /dev/null --request PUT "http://localhost:8000/orders/$order/address" \
+  --header "Content-Type: application/json" --data '{"address":"2 New St"}'
 mark_packed "$order"
 wait_for "$order" COMPLETED 30
+delivery="$(curl --fail --silent --show-error "http://localhost:8003/ros/delivery-points/$order")"
+if [[ "$delivery" != *'"2 New St"'* || "$delivery" != *'"weightKg":3.2'* ]]; then
+  echo "FAILED: ROS got the wrong address or packages: $delivery" >&2
+  exit 1
+fi
+echo "ok: ROS has the new address and the packed weight"
 
 echo "--- A packed order survives a ROS outage"
 order="SMOKE-$run-2"

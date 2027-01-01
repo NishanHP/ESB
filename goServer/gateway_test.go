@@ -36,7 +36,7 @@ func fakeWMS(t *testing.T, handle func(net.Conn)) *gateway {
 	return &gateway{wmsAddr: listener.Addr().String(), timeout: 300 * time.Millisecond}
 }
 
-func TestAddPackagesReachesTheWMS(t *testing.T) {
+func TestAddOrderReachesTheWMS(t *testing.T) {
 	received := make(chan message, 1)
 	g := fakeWMS(t, func(conn net.Conn) {
 		m, _ := readMessage(conn)
@@ -44,16 +44,15 @@ func TestAddPackagesReachesTheWMS(t *testing.T) {
 		writeMessage(conn, message{ID: m.ID, Status: statusOK})
 	})
 
-	weight := 2.5
-	_, err := g.AddPackages(context.Background(), &wmspb.AddPackagesRequest{
-		OrderId: "O1", CustomerId: "C1", Packages: []*wmspb.PackageItem{{PackageId: "P1", Weight: &weight}},
+	_, err := g.AddOrder(context.Background(), &wmspb.AddOrderRequest{
+		OrderId: "O1", CustomerId: "C1", Items: []*wmspb.PickItem{{ItemId: "I1", Name: "Laptop", Quantity: 2}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := <-received
-	if m.Type != typeAddPackages || m.OrderID != "O1" || m.CustomerID != "C1" ||
-		len(m.Packages) != 1 || m.Packages[0].PackageID != "P1" || *m.Packages[0].Weight != 2.5 {
+	if m.Type != typeAddOrder || m.OrderID != "O1" || m.CustomerID != "C1" ||
+		len(m.Items) != 1 || m.Items[0] != (wmsItem{ItemID: "I1", Name: "Laptop", Quantity: 2}) {
 		t.Fatalf("unexpected message: %+v", m)
 	}
 }
@@ -110,6 +109,29 @@ type fakeESB struct{ err error }
 
 func (f fakeESB) OrderReady(context.Context, *wmspb.OrderReadyRequest, ...grpc.CallOption) (*wmspb.OrderReadyResponse, error) {
 	return &wmspb.OrderReadyResponse{}, f.err
+}
+
+type recordingESB struct{ received *wmspb.OrderReadyRequest }
+
+func (r *recordingESB) OrderReady(_ context.Context, in *wmspb.OrderReadyRequest, _ ...grpc.CallOption) (*wmspb.OrderReadyResponse, error) {
+	r.received = in
+	return &wmspb.OrderReadyResponse{}, nil
+}
+
+func TestReadyEventCarriesThePackages(t *testing.T) {
+	esb := &recordingESB{}
+	reply := (&eventServer{esb: esb, timeout: time.Second}).process(message{
+		Type: typeOrderReady, OrderID: "O1",
+		Packages: []wmsPackage{{PackageID: "P1", WeightKg: 2.5, Dimensions: "40x30x10"}},
+	})
+	if reply.Status != statusOK {
+		t.Fatalf("unexpected reply: %+v", reply)
+	}
+	got := esb.received.GetPackages()
+	if esb.received.GetOrderId() != "O1" || len(got) != 1 || got[0].GetPackageId() != "P1" ||
+		got[0].GetWeightKg() != 2.5 || got[0].GetDimensions() != "40x30x10" {
+		t.Fatalf("unexpected event: %v", esb.received)
+	}
 }
 
 func TestReadyEventIsConfirmedOnlyAfterTheESBStoredIt(t *testing.T) {

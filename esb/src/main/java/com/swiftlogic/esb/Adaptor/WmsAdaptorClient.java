@@ -5,10 +5,10 @@ import com.swiftlogic.esb.Exceptions.NonRetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.RetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.ServiceOutageException;
 import com.swiftlogic.esb.Models.Order;
-import com.swiftlogic.esb.Models.Package;
-import com.swiftlogic.esb.grpc.AddPackagesRequest;
+import com.swiftlogic.esb.Models.OrderItem;
+import com.swiftlogic.esb.grpc.AddOrderRequest;
 import com.swiftlogic.esb.grpc.CancelOrderRequest;
-import com.swiftlogic.esb.grpc.PackageItem;
+import com.swiftlogic.esb.grpc.PickItem;
 import com.swiftlogic.esb.grpc.WmsGatewayGrpc;
 import io.grpc.ManagedChannel;
 import io.grpc.Status;
@@ -34,21 +34,18 @@ public class WmsAdaptorClient {
         this.gateway = WmsGatewayGrpc.newBlockingStub(wmsGatewayChannel);
     }
 
-    public void addPackages(Order order) {
-        AddPackagesRequest.Builder request = AddPackagesRequest.newBuilder()
+    /** Sends the items to pick. The warehouse decides how to pack them. */
+    public void addOrder(Order order) {
+        AddOrderRequest.Builder request = AddOrderRequest.newBuilder()
                 .setOrderId(order.getOrderId())
                 .setCustomerId(order.getCustomerId());
-        for (Package pkg : order.getPackages()) {
-            PackageItem.Builder item = PackageItem.newBuilder().setPackageId(pkg.getPackageId());
-            if (pkg.getWeight() != null) {
-                item.setWeight(pkg.getWeight());
-            }
-            if (pkg.getDimensions() != null) {
-                item.setDimensions(pkg.getDimensions());
-            }
-            request.addPackages(item);
+        for (OrderItem item : order.getItems()) {
+            request.addItems(PickItem.newBuilder()
+                    .setItemId(item.getItemId())
+                    .setName(item.getName())
+                    .setQuantity(item.getQuantity()));
         }
-        call(stub -> stub.addPackages(request.build()));
+        call(stub -> stub.addOrder(request.build()));
     }
 
     /** Cancels an order. An order the WMS doesn't know counts as cancelled. */

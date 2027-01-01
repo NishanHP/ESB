@@ -12,6 +12,7 @@ import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("wms")
@@ -23,7 +24,7 @@ TIMEOUT_SECONDS = 15
 MAX_FRAME_SIZE = 1 << 20
 
 # In-memory store, cleared when the server restarts
-orders = {}  # orderId -> {"status": "PICKING" or "READY", "packages": [...]}
+orders = {}  # orderId -> {"status": "PICKING" or "READY", "items": [...], "packages": [...]}
 unreported = set()  # ready orders that the gateway hasn't confirmed yet
 
 
@@ -45,11 +46,11 @@ def handle_command(message):
     order_id = message.get("orderId")
     order = orders.get(order_id)
 
-    if message.get("type") == "ADD_PACKAGES":
-        if not order_id or not message.get("packages"):
-            return "REJECTED", "orderId and packages are required"
+    if message.get("type") == "ADD_ORDER":
+        if not order_id or not message.get("items"):
+            return "REJECTED", "orderId and items are required"
         if order is None:
-            orders[order_id] = {"status": "PICKING", "packages": message["packages"]}
+            orders[order_id] = {"status": "PICKING", "items": message["items"], "packages": []}
         return "OK", ""
 
     if message.get("type") == "CANCEL_ORDER":
@@ -83,7 +84,8 @@ async def report_ready(order_id):
     reader, writer = await asyncio.open_connection(GATEWAY_HOST, int(GATEWAY_PORT))
     try:
         request_id = str(uuid.uuid4())
-        await write_message(writer, {"id": request_id, "type": "ORDER_READY", "orderId": order_id})
+        await write_message(writer, {
+            "id": request_id, "type": "ORDER_READY", "orderId": order_id, "packages": orders[order_id]["packages"]})
         reply = await read_message(reader)
         if reply.get("id") != request_id:
             raise ValueError("reply belongs to another request")
@@ -128,11 +130,27 @@ async def list_orders():
     return orders
 
 
+class Parcel(BaseModel):
+    weightKg: float = Field(gt=0)
+    dimensions: str = Field(min_length=1)
+
+
+class Packing(BaseModel):
+    packages: list[Parcel] = Field(min_length=1)
+
+
 @app.post("/orders/{order_id}/ready")
-async def mark_ready(order_id: str):
+async def mark_ready(order_id: str, packing: Packing):
     """Staff finished packing. The WMS reports it to the ESB in the background."""
     if order_id not in orders:
         raise HTTPException(status_code=404, detail="No such order")
-    orders[order_id]["status"] = "READY"
+    order = orders[order_id]
+    if order["status"] == "READY":
+        raise HTTPException(status_code=409, detail="Already packed")
+    order["packages"] = [
+        {"packageId": f"{order_id}-{number}", **parcel.model_dump()}
+        for number, parcel in enumerate(packing.packages, start=1)
+    ]
+    order["status"] = "READY"
     unreported.add(order_id)
-    return {"message": f"Order {order_id} is packed"}
+    return order
