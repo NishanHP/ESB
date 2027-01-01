@@ -59,7 +59,7 @@ dependencies {
 	implementation("io.grpc:grpc-stub:1.58.0")
 	implementation("io.grpc:grpc-protobuf:1.58.0")
 	implementation("io.grpc:grpc-netty-shaded:1.58.0")
-	implementation("com.google.protobuf:protobuf-java:3.24.4")
+	implementation("com.google.protobuf:protobuf-java:4.37.1")
 	compileOnly("org.apache.tomcat:annotations-api:6.0.53") // javax.annotation.Generated, used by the generated gRPC code
 
 	implementation("org.springframework.boot:spring-boot-starter-data-jpa")
