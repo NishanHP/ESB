@@ -23,11 +23,11 @@ type eventServer struct {
 }
 
 // serve returns when the listener is closed.
-func (s *eventServer) serve(listener net.Listener) error {
+func (s *eventServer) serve(listener net.Listener) {
 	for {
 		conn, err := listener.Accept()
 		if errors.Is(err, net.ErrClosed) {
-			return nil
+			return
 		}
 		if err != nil {
 			log.Printf("accept failed: %v", err)
@@ -41,7 +41,9 @@ func (s *eventServer) serve(listener net.Listener) error {
 func (s *eventServer) handle(conn net.Conn) {
 	defer conn.Close()
 	for {
-		conn.SetDeadline(time.Now().Add(idleTimeout))
+		if err := conn.SetDeadline(time.Now().Add(idleTimeout)); err != nil {
+			return
+		}
 		event, err := readMessage(conn)
 		if err != nil {
 			// After a bad frame there is no way to tell where the next one starts, so close

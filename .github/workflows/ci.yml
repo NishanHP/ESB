@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request makes the old run pointless. Runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Actions are pinned to commits, because tags can be moved. Dependabot keeps them up to date.
+jobs:
+  esb:
+    name: ESB (build and test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: esb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the Gradle wrapper is genuine
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: ./gradlew build --no-daemon
+      - name: Upload test report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: esb-test-report
+          path: esb/build/reports/tests/test
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload ESB for the smoke test
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: esb-jar
+          path: esb/build/libs/*-SNAPSHOT.jar # not the -plain.jar
+          if-no-files-found: error
+          retention-days: 1
+
+  gateway:
+    name: WMS gateway (lint and test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: goServer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: goServer/go.mod
+          cache-dependency-path: goServer/go.sum
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: v2.16.0
+          working-directory: goServer
+      - run: go test -race ./...
+      - name: Check that the generated code matches the .proto file
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq protobuf-compiler
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.7
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+          go generate ./...
+          git add --intent-to-add wmspb
+          git diff --exit-code -- wmspb
+
+  mocks:
+    name: Mock services (lint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pipx run ruff==0.16.9 check externals
+
+  smoke:
+    name: Smoke test (whole system)
+    needs: [esb, gateway]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: esb-jar
+          path: esb-jar
+      - run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Start the ESB
+        env:
+          ESB_GRPC_HOST: 0.0.0.0 # on Linux, containers can't reach the host's localhost
+        run: java -jar esb-jar/*.jar > esb.log 2>&1 &
+      - run: bash test/smoke-test.sh
+      - name: Show logs
+        if: failure()
+        run: |
+          tail -n 300 esb.log
+          docker compose ps -a
+          docker compose logs --tail 100
+
+  dependencies:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
+  # The one check to require in the branch rules, so they don't change when jobs are added
+  all-checks:
+    name: All checks
+    if: always()
+    needs: [esb, gateway, mocks, smoke, dependencies]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Fail if any job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1

@@ -1,3 +1,5 @@
+[![CI](https://github.com/NishanHP/ESB/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NishanHP/ESB/actions/workflows/ci.yml)
+
 This is example ESB application with test servers
 
 ## How an order moves
@@ -25,11 +27,7 @@ CMS <-- REST/JSON (SOAP planned) --> ESB <-- REST/JSON --> ROS
 - A WMS frame is a 4-byte big-endian length, then that many bytes of JSON, 1 MiB at most. A reply carries the `id` of its request and a `status`: `OK`, `REJECTED`, `NOT_FOUND` or `RETRY`.
 - The WMS resends "order ready" until it gets `OK`, which the ESB allows only once the event is in Kafka. So an order packed while the ESB is down isn't lost.
 
-The ESB and the gateway share `proto/wms_gateway.proto`. Gradle generates the Java code. After changing the file, regenerate the Go code from `goServer`, with `protoc`, `protoc-gen-go` and `protoc-gen-go-grpc` installed:
-
-```
-protoc -I ../proto --go_out=. --go_opt=module=wms-gateway --go-grpc_out=. --go-grpc_opt=module=wms-gateway ../proto/wms_gateway.proto
-```
+The ESB and the gateway share `proto/wms_gateway.proto`. Gradle generates the Java code. After changing the file, run `go generate` in `goServer`, with `protoc`, `protoc-gen-go` and `protoc-gen-go-grpc` installed. CI fails if the generated code is out of date.
 
 ## Running it
 
@@ -64,6 +62,8 @@ curl -X POST http://localhost:8002/orders/ORD-1/ready
 To see an outage, run `docker compose stop ros` before reporting an order as packed. The ESB keeps retrying, and the order completes once you run `docker compose start ros`. To see a rollback, run `docker compose stop wms` and send a new order. The WMS mock keeps its orders in memory, so stopping it forgets them.
 
 After an update that adds a saga status, reset the database with `docker compose down -v`. This deletes all local orders and messages.
+
+With everything running, `bash test/smoke-test.sh` checks the whole system, including a ROS outage.
 
 `./gradlew test` needs none of this. It uses in-memory Kafka and H2.
 
