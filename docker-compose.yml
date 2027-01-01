@@ -26,7 +26,7 @@ services:
   # The image's default settings run one broker, advertised as localhost:9092.
   # Messages are lost on "docker compose down", but kept on "stop".
   kafka:
-    image: apache/kafka:3.9.1
+    image: apache/kafka:4.4.0
     ports:
       - "127.0.0.1:9092:9092"
     healthcheck:
