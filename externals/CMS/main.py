@@ -41,6 +41,11 @@ def text(parent, name):
     return parent.findtext(f"{{{CMS}}}{name}")
 
 
+def read(parent, name):
+    """Returns the fields inside an element, such as the street and city of an address."""
+    return {child.tag.removeprefix(f"{{{CMS}}}"): child.text for child in parent.find(f"{{{CMS}}}{name}")}
+
+
 def find_order(order_id):
     if order_id not in orders:
         raise CmsError("ORDER_NOT_FOUND", f"no order {order_id}")
@@ -50,9 +55,10 @@ def find_order(order_id):
 def create_order(request):
     order_id = text(request, "orderId")
     if order_id not in orders or orders[order_id]["status"] == "CANCELLED":
-        fields = ("orderId", "customerId", "customerName", "customerPhone", "deliveryAddress", "orderedAt",
-                  "totalAmount", "currency")
+        fields = ("orderId", "customerId", "orderedAt", "totalAmount", "currency")
         orders[order_id] = {name: text(request, name) for name in fields} | {
+            "recipient": read(request, "recipient"),
+            "deliveryAddress": read(request, "deliveryAddress"),
             "items": [{name: text(item, name) for name in ("itemId", "name", "quantity", "unitPrice")}
                       for item in request.iterfind(f"{{{CMS}}}item")],
             "status": "ACTIVE",
@@ -62,13 +68,15 @@ def create_order(request):
 
 def cancel_order(request):
     order = find_order(text(request, "orderId"))
-    order["status"] = "CANCELLED"
+    if order["status"] != "CANCELLED":
+        order["status"] = "CANCELLED"
+        order["cancelReason"] = text(request, "reason")
     return {"orderId": order["orderId"], "status": order["status"]}
 
 
 def get_order(request):
     order = find_order(text(request, "orderId"))
-    return {name: order[name] for name in ("orderId", "customerId", "deliveryAddress", "status")}
+    return {name: order[name] for name in ("orderId", "customerId", "recipient", "deliveryAddress", "status")}
 
 
 OPERATIONS = {"CreateOrder": create_order, "CancelOrder": cancel_order, "GetOrder": get_order}
@@ -77,7 +85,10 @@ OPERATIONS = {"CreateOrder": create_order, "CancelOrder": cancel_order, "GetOrde
 def add_cms_element(parent, name, fields):
     element = ET.SubElement(parent, f"{{{CMS}}}{name}")
     for field, value in fields.items():
-        ET.SubElement(element, f"{{{CMS}}}{field}").text = value
+        if isinstance(value, dict):
+            add_cms_element(element, field, value)
+        else:
+            ET.SubElement(element, f"{{{CMS}}}{field}").text = value
 
 
 def soap_response(add_content, status_code=200):
@@ -145,14 +156,23 @@ def list_orders():
     return orders
 
 
-class NewAddress(BaseModel):
-    address: str = Field(min_length=1)
+class Address(BaseModel):
+    street: str = Field(min_length=1)
+    city: str = Field(min_length=1)
+    postalCode: str | None = Field(default=None, min_length=1)
+
+
+@app.get("/orders/{order_id}")
+def show_order(order_id: str):
+    if order_id not in orders:
+        raise HTTPException(status_code=404, detail="No such order")
+    return orders[order_id]
 
 
 @app.put("/orders/{order_id}/address")
-def change_address(order_id: str, new: NewAddress):
+def change_address(order_id: str, address: Address):
     """The customer moved. It counts until the order is packed."""
     if order_id not in orders:
         raise HTTPException(status_code=404, detail="No such order")
-    orders[order_id]["deliveryAddress"] = new.address
+    orders[order_id]["deliveryAddress"] = address.model_dump(exclude_none=True)
     return orders[order_id]

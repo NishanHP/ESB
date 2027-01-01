@@ -4,12 +4,19 @@ import com.swiftlogic.esb.Exceptions.IntegrationException;
 import com.swiftlogic.esb.Exceptions.NonRetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.RetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.ServiceOutageException;
+import com.swiftlogic.esb.Models.Address;
+import com.swiftlogic.esb.Models.DeliveryDetails;
 import com.swiftlogic.esb.Models.Order;
 import com.swiftlogic.esb.Models.OrderItem;
+import com.swiftlogic.esb.Models.Recipient;
+import com.swiftlogic.esb.cms.CancelOrderRequest;
+import com.swiftlogic.esb.cms.CmsAddress;
+import com.swiftlogic.esb.cms.CmsCancelReason;
 import com.swiftlogic.esb.cms.CmsFault;
 import com.swiftlogic.esb.cms.CmsFaultCode;
 import com.swiftlogic.esb.cms.CmsOrderItem;
 import com.swiftlogic.esb.cms.CmsOrderStatus;
+import com.swiftlogic.esb.cms.CmsRecipient;
 import com.swiftlogic.esb.cms.CreateOrderRequest;
 import com.swiftlogic.esb.cms.GetOrderResponse;
 import com.swiftlogic.esb.cms.ObjectFactory;
@@ -45,9 +52,8 @@ public class CmsAdaptorClient {
         CreateOrderRequest request = new CreateOrderRequest();
         request.setOrderId(order.getOrderId());
         request.setCustomerId(order.getCustomerId());
-        request.setCustomerName(order.getCustomerName());
-        request.setCustomerPhone(order.getCustomerPhone());
-        request.setDeliveryAddress(order.getCustomerAddress());
+        request.setRecipient(toCms(order.getRecipient()));
+        request.setDeliveryAddress(toCms(order.getDeliveryAddress()));
         request.setOrderedAt(DATES.newXMLGregorianCalendar(order.getOrderDate().toString()));
         for (OrderItem item : order.getItems()) {
             CmsOrderItem cmsItem = new CmsOrderItem();
@@ -63,9 +69,12 @@ public class CmsAdaptorClient {
     }
 
     /** Marks an order as cancelled. An order the CMS doesn't know counts as cancelled. */
-    public void cancelOrder(String orderId) {
+    public void cancelOrder(String orderId, CmsCancelReason reason) {
+        CancelOrderRequest request = new CancelOrderRequest();
+        request.setOrderId(orderId);
+        request.setReason(reason);
         try {
-            call(CMS.createCancelOrderRequest(orderIdRequest(orderId)));
+            call(request);
         } catch (NonRetryableIntegrationException e) {
             if (!(e.getCause() instanceof SoapFaultClientException fault)
                     || faultCodeOf(fault) != CmsFaultCode.ORDER_NOT_FOUND) {
@@ -75,9 +84,11 @@ public class CmsAdaptorClient {
         }
     }
 
-    /** Returns the current address, which may have changed since the order was placed. */
-    public String getDeliveryAddress(String orderId) {
-        GetOrderResponse order = (GetOrderResponse) call(CMS.createGetOrderRequest(orderIdRequest(orderId)));
+    /** Returns where the order goes now, which may have changed since it was placed. */
+    public DeliveryDetails getDeliveryDetails(String orderId) {
+        OrderIdRequest request = new OrderIdRequest();
+        request.setOrderId(orderId);
+        GetOrderResponse order = (GetOrderResponse) call(CMS.createGetOrderRequest(request));
         if (order.getStatus() == null) {
             // Java reads a status that isn't in our copy of the contract as null
             throw new NonRetryableIntegrationException("CMS", "CMS sent an unknown status for order " + orderId, null);
@@ -85,7 +96,11 @@ public class CmsAdaptorClient {
         if (order.getStatus() == CmsOrderStatus.CANCELLED) {
             throw new NonRetryableIntegrationException("CMS", "Order " + orderId + " is cancelled in CMS", null);
         }
-        return order.getDeliveryAddress();
+        CmsRecipient recipient = order.getRecipient();
+        CmsAddress address = order.getDeliveryAddress();
+        return new DeliveryDetails(
+                new Recipient(recipient.getName(), recipient.getPhone()),
+                new Address(address.getStreet(), address.getCity(), address.getPostalCode()));
     }
 
     private Object call(Object request) {
@@ -130,9 +145,20 @@ public class CmsAdaptorClient {
         return null;
     }
 
-    private static OrderIdRequest orderIdRequest(String orderId) {
-        OrderIdRequest request = new OrderIdRequest();
-        request.setOrderId(orderId);
-        return request;
+    private static CmsRecipient toCms(Recipient recipient) {
+        CmsRecipient result = new CmsRecipient();
+        result.setName(recipient.getName());
+        result.setPhone(recipient.getPhone());
+        return result;
+    }
+
+    private static CmsAddress toCms(Address address) {
+        CmsAddress result = new CmsAddress();
+        result.setStreet(address.getStreet());
+        result.setCity(address.getCity());
+        // An empty postal code breaks the contract, so leave it out
+        String postalCode = address.getPostalCode();
+        result.setPostalCode(postalCode == null || postalCode.isBlank() ? null : postalCode);
+        return result;
     }
 }

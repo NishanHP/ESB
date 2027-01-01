@@ -8,10 +8,13 @@ import com.swiftlogic.esb.Exceptions.InvalidOrderException;
 import com.swiftlogic.esb.Exceptions.NonRetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.RetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.ServiceOutageException;
+import com.swiftlogic.esb.Models.Address;
+import com.swiftlogic.esb.Models.DeliveryDetails;
 import com.swiftlogic.esb.Models.IntegrationMessage;
 import com.swiftlogic.esb.Models.Order;
 import com.swiftlogic.esb.Models.OrderItem;
 import com.swiftlogic.esb.Models.OrderReadyEvent;
+import com.swiftlogic.esb.Models.Recipient;
 import com.swiftlogic.esb.Models.RosRequest;
 import com.swiftlogic.esb.Models.SagaState;
 import com.swiftlogic.esb.Models.SagaStatus;
@@ -98,9 +101,11 @@ public class IntegrationFlowServices {
 
     private void addDeliveryPoints(OrderReadyEvent event) {
         // The customer may have changed the address while the order was being packed
+        DeliveryDetails delivery = cmsAdaptorClient.getDeliveryDetails(event.getOrderId());
         RosRequest request = RosRequest.builder()
                 .orderId(event.getOrderId())
-                .address(cmsAdaptorClient.getDeliveryAddress(event.getOrderId()))
+                .recipient(delivery.recipient())
+                .address(delivery.address())
                 .packages(event.getPackages())
                 .build();
         try {
@@ -158,8 +163,14 @@ public class IntegrationFlowServices {
         if (isBlank(order.getOrderId())) {
             throw new InvalidOrderException("Order has no orderId");
         }
-        if (isBlank(order.getCustomerAddress())) {
-            throw new InvalidOrderException("Order " + order.getOrderId() + " has no customerAddress");
+        Recipient recipient = order.getRecipient();
+        if (recipient == null || isBlank(recipient.getName()) || isBlank(recipient.getPhone())) {
+            throw new InvalidOrderException("Order " + order.getOrderId() + " needs a recipient with a name and phone");
+        }
+        Address address = order.getDeliveryAddress();
+        if (address == null || isBlank(address.getStreet()) || isBlank(address.getCity())) {
+            throw new InvalidOrderException("Order " + order.getOrderId()
+                    + " needs a deliveryAddress with a street and city");
         }
         if (isNegativeOrMissing(order.getTotalAmount())) {
             throw new InvalidOrderException("Order " + order.getOrderId() + " has no valid totalAmount");

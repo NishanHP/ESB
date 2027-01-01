@@ -5,8 +5,12 @@ import com.swiftlogic.esb.Config.CmsConfig;
 import com.swiftlogic.esb.Exceptions.NonRetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.RetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.ServiceOutageException;
+import com.swiftlogic.esb.Models.Address;
+import com.swiftlogic.esb.Models.DeliveryDetails;
 import com.swiftlogic.esb.Models.Order;
 import com.swiftlogic.esb.Models.OrderItem;
+import com.swiftlogic.esb.Models.Recipient;
+import com.swiftlogic.esb.cms.CmsCancelReason;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.FileSystemResource;
@@ -57,7 +61,8 @@ class CmsAdaptorClientTest {
     void createsAnOrderThatMatchesTheContract() throws IOException {
         server.expect(validPayload(SCHEMA))
                 .andExpect(xpath("/c:CreateOrderRequest/c:orderId", CMS).evaluatesTo("O1"))
-                .andExpect(xpath("/c:CreateOrderRequest/c:deliveryAddress", CMS).evaluatesTo("1 Main St & Co"))
+                .andExpect(xpath("/c:CreateOrderRequest/c:recipient/c:name", CMS).evaluatesTo("Kamal"))
+                .andExpect(xpath("/c:CreateOrderRequest/c:deliveryAddress/c:street", CMS).evaluatesTo("1 Main St & Co"))
                 .andExpect(xpath("count(/c:CreateOrderRequest/c:item)", CMS).evaluatesTo(2))
                 .andExpect(xpath("/c:CreateOrderRequest/c:item[2]/c:quantity", CMS).evaluatesTo("2"))
                 .andExpect(xpath("/c:CreateOrderRequest/c:totalAmount", CMS).evaluatesTo("253000.00"))
@@ -75,12 +80,13 @@ class CmsAdaptorClientTest {
     void cancelsAnOrder() throws IOException {
         server.expect(validPayload(SCHEMA))
                 .andExpect(xpath("/c:CancelOrderRequest/c:orderId", CMS).evaluatesTo("O1"))
+                .andExpect(xpath("/c:CancelOrderRequest/c:reason", CMS).evaluatesTo("ORDER_FAILED"))
                 .andRespond(payload("""
                         <CancelOrderResponse xmlns="http://swiftlogistics.com/cms/v1">
                             <orderId>O1</orderId><status>CANCELLED</status>
                         </CancelOrderResponse>"""));
 
-        cms.cancelOrder("O1");
+        cms.cancelOrder("O1", CmsCancelReason.ORDER_FAILED);
 
         server.verify();
     }
@@ -88,25 +94,26 @@ class CmsAdaptorClientTest {
     @Test
     void cancellingAnUnknownOrderIsFine() {
         server.expect(anything()).andRespond(fault("ORDER_NOT_FOUND"));
-        assertThatCode(() -> cms.cancelOrder("O1")).doesNotThrowAnyException();
+        assertThatCode(() -> cms.cancelOrder("O1", CmsCancelReason.ORDER_FAILED)).doesNotThrowAnyException();
     }
 
     @Test
-    void readsTheCurrentAddress() throws IOException {
+    void readsTheCurrentDeliveryDetails() throws IOException {
         server.expect(validPayload(SCHEMA)).andRespond(order("ACTIVE"));
-        assertThat(cms.getDeliveryAddress("O1")).isEqualTo("2 New St");
+        assertThat(cms.getDeliveryDetails("O1")).isEqualTo(new DeliveryDetails(
+                new Recipient("Nimal", "0710000000"), new Address("2 New St", "Kandy", null)));
     }
 
     @Test
-    void cancelledOrderHasNoDeliveryAddress() {
+    void cancelledOrderHasNoDeliveryDetails() {
         server.expect(anything()).andRespond(order("CANCELLED"));
-        assertThatThrownBy(() -> cms.getDeliveryAddress("O1")).isInstanceOf(NonRetryableIntegrationException.class);
+        assertThatThrownBy(() -> cms.getDeliveryDetails("O1")).isInstanceOf(NonRetryableIntegrationException.class);
     }
 
     @Test
     void unknownStatusIsNotMistakenForACancelledOrder() {
         server.expect(anything()).andRespond(order("SUSPENDED"));
-        assertThatThrownBy(() -> cms.getDeliveryAddress("O1"))
+        assertThatThrownBy(() -> cms.getDeliveryDetails("O1"))
                 .isInstanceOf(NonRetryableIntegrationException.class).hasMessageContaining("unknown status");
     }
 
@@ -117,7 +124,7 @@ class CmsAdaptorClientTest {
 
         server.reset();
         server.expect(anything()).andRespond(fault("INVALID_REQUEST"));
-        assertThatThrownBy(() -> cms.cancelOrder("O1")).isInstanceOf(NonRetryableIntegrationException.class);
+        assertThatThrownBy(() -> cms.cancelOrder("O1", CmsCancelReason.ORDER_FAILED)).isInstanceOf(NonRetryableIntegrationException.class);
     }
 
     @Test
@@ -137,7 +144,9 @@ class CmsAdaptorClientTest {
     }
 
     private static Order order() {
-        return Order.builder().orderId("O1").customerId("C1").customerAddress("1 Main St & Co")
+        return Order.builder().orderId("O1").customerId("C1")
+                .recipient(new Recipient("Kamal", "0770000000"))
+                .deliveryAddress(new Address("1 Main St & Co", "Matara", "")) // the postal code is optional
                 .orderDate(Instant.parse("2027-01-01T06:30:00Z"))
                 .items(List.of(
                         new OrderItem("I1", "Laptop", 1, new BigDecimal("250000.00")),
@@ -153,7 +162,9 @@ class CmsAdaptorClientTest {
         return payload("""
                 <GetOrderResponse xmlns="http://swiftlogistics.com/cms/v1">
                     <orderId>O1</orderId><customerId>C1</customerId>
-                    <deliveryAddress>2 New St</deliveryAddress><status>%s</status>
+                    <recipient><name>Nimal</name><phone>0710000000</phone></recipient>
+                    <deliveryAddress><street>2 New St</street><city>Kandy</city></deliveryAddress>
+                    <status>%s</status>
                 </GetOrderResponse>""".formatted(status));
     }
 

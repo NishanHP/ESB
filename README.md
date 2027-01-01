@@ -7,7 +7,7 @@ This is example ESB application with test servers
 1. **Placed:** web portal -> `new-order` -> ESB -> CMS -> WMS. The ESB then waits, possibly for hours, while the warehouse packs the order.
 2. **Ready:** `order-ready` -> ESB -> ROS plans the route.
 
-An order lists the items the customer bought. The warehouse decides how to pack them and reports the packages, with their weight and size, when the order is ready.
+An order lists the items the customer bought, who receives them and where. The recipient can be someone other than the customer. The warehouse decides how to pack them and reports the packages, with their weight and size, when the order is ready.
 
 An order can be cancelled only until it is packed. After that it only goes forward.
 
@@ -54,7 +54,7 @@ npm start
 Then send an order. Use a new `orderId` each time, because repeats are skipped:
 
 ```
-curl -X POST http://localhost:3000/test-order -H "Content-Type: application/json" -d '{"orderId":"ORD-1","customerAddress":"1 Main St","items":[{"itemId":"LAPTOP-1","name":"Laptop","quantity":1,"unitPrice":250000},{"itemId":"CABLE-1","name":"USB-C cable","quantity":2,"unitPrice":1500}],"totalAmount":253000,"currency":"LKR"}'
+curl -X POST http://localhost:3000/test-order -H "Content-Type: application/json" -d '{"orderId":"ORD-1","recipient":{"name":"Kamal","phone":"0770000000"},"deliveryAddress":{"street":"1 Main St","city":"Matara","postalCode":"81000"},"items":[{"itemId":"LAPTOP-1","name":"Laptop","quantity":1,"unitPrice":250000},{"itemId":"CABLE-1","name":"USB-C cable","quantity":2,"unitPrice":1500}],"totalAmount":253000,"currency":"LKR"}'
 ```
 
 Then mark it as packed in the WMS, as warehouse staff would:
@@ -82,7 +82,7 @@ With everything running, `bash test/smoke-test.sh` checks the whole system, incl
 | Other 4xx | Rolled back and dead-lettered at once |
 | Invalid order or unreadable JSON | Dead-lettered at once, before any system is called |
 
-Rollback cancels WMS, then CMS, skipping WMS if it was never called. It includes the step that failed, because a call that timed out may still have worked. An order the system doesn't know counts as cancelled. CMS keeps the order and marks it as cancelled. The saga ends as `CMS_COMPENSATED` when everything is undone, or `..._COMPENSATION_FAILED` if a cancel failed. A job retries failed cancels after 1, 2, 4, 8, 16 and 32 minutes, then every hour until they succeed. It checks every 30 seconds.
+Rollback cancels WMS, then CMS, skipping WMS if it was never called. It includes the step that failed, because a call that timed out may still have worked. An order the system doesn't know counts as cancelled. CMS keeps the order and marks it as cancelled, with the reason. The saga ends as `CMS_COMPENSATED` when everything is undone, or `..._COMPENSATION_FAILED` if a cancel failed. A job retries failed cancels after 1, 2, 4, 8, 16 and 32 minutes, then every hour until they succeed. It checks every 30 seconds.
 
 Sending a message from `new-order.dlt` back to `new-order` finishes any incomplete rollback, then runs the order again from the start.
 

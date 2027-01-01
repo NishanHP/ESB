@@ -23,9 +23,19 @@ class Package(BaseModel):
     weightKg: float
     dimensions: str
 
+class Recipient(BaseModel):
+    name: str
+    phone: str
+
+class Address(BaseModel):
+    street: str
+    city: str
+    postalCode: Optional[str] = None
+
 class Order(BaseModel):
     orderId: str
-    address: str
+    recipient: Recipient
+    address: Address
     packages: list[Package]
 
 # Create the FastAPI application instance.
@@ -64,7 +74,7 @@ async def optimize_routes(order: Order):
 
 @app.get("/ros/delivery-points/{order_id}")
 async def get_delivery_point(order_id: str):
-    """Return where an order goes and what to load."""
+    """Return who receives an order, where it goes and what to load."""
     if order_id not in delivery_points:
         raise HTTPException(status_code=404, detail="No delivery points for this order")
     return delivery_points[order_id]

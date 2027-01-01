@@ -22,8 +22,7 @@ public class Order {
     private BigDecimal totalAmount;
     private String currency;
     private OrderStatus status;
-    private String customerName;
-    private String customerPhone;
-    private String customerAddress;
+    private Recipient recipient;
+    private Address deliveryAddress;
     private String priority;
 }

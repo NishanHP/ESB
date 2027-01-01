@@ -10,7 +10,8 @@ import java.util.List;
 @Getter
 @Setter
 public class RosRequest {
-    private String address;
     private String orderId;
+    private Recipient recipient;
+    private Address address;
     private List<Package> packages;
 }

@@ -6,6 +6,7 @@ import com.swiftlogic.esb.Exceptions.IntegrationException;
 import com.swiftlogic.esb.Models.SagaState;
 import com.swiftlogic.esb.Models.SagaStatus;
 import com.swiftlogic.esb.Models.SagaStep;
+import com.swiftlogic.esb.cms.CmsCancelReason;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -47,7 +48,7 @@ public class SagaCompensator {
                 && !cancel("WMS", orderId, () -> wmsAdaptorClient.cancelOrder(orderId))) {
             failures.add(SagaStatus.WMS_COMPENSATION_FAILED);
         }
-        if (!cancel("CMS", orderId, () -> cmsAdaptorClient.cancelOrder(orderId))) {
+        if (!cancel("CMS", orderId, () -> cmsAdaptorClient.cancelOrder(orderId, CmsCancelReason.ORDER_FAILED))) {
             failures.add(SagaStatus.CMS_COMPENSATION_FAILED);
         }
 

@@ -14,9 +14,8 @@ const producer = new KafkaProducer();
 const testOrderData = {
     orderId: 'ORDER123',
     customerId: 'CLIENT123',
-    customerName: 'John Doe',
-    customerPhone: '1234567890',
-    customerAddress: '123 Main St',
+    recipient: { name: 'John Doe', phone: '0771234567' },
+    deliveryAddress: { street: '123 Main St', city: 'Matara', postalCode: '81000' },
     items: [
         { itemId: 'LAPTOP-1', name: 'Laptop', quantity: 1, unitPrice: 250000 },
         { itemId: 'CABLE-1', name: 'USB-C cable', quantity: 2, unitPrice: 1500 },

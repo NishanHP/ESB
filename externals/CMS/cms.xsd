@@ -11,9 +11,8 @@
             <xs:sequence>
                 <xs:element name="orderId" type="Text"/>
                 <xs:element name="customerId" type="Text"/>
-                <xs:element name="customerName" type="xs:string" minOccurs="0"/>
-                <xs:element name="customerPhone" type="xs:string" minOccurs="0"/>
-                <xs:element name="deliveryAddress" type="Text"/>
+                <xs:element name="recipient" type="CmsRecipient"/>
+                <xs:element name="deliveryAddress" type="CmsAddress"/>
                 <xs:element name="orderedAt" type="xs:dateTime"/>
                 <xs:element name="item" type="CmsOrderItem" maxOccurs="unbounded"/>
                 <xs:element name="totalAmount" type="Amount"/>
@@ -23,8 +22,15 @@
     </xs:element>
     <xs:element name="CreateOrderResponse" type="OrderStatusResponse"/>
 
-    <!-- The order is kept and marked as cancelled. Cancelling it again is allowed. -->
-    <xs:element name="CancelOrderRequest" type="OrderIdRequest"/>
+    <!-- The order is kept and marked as cancelled. Cancelling it again is allowed and keeps the first reason. -->
+    <xs:element name="CancelOrderRequest">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="orderId" type="Text"/>
+                <xs:element name="reason" type="CmsCancelReason"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
     <xs:element name="CancelOrderResponse" type="OrderStatusResponse"/>
 
     <xs:element name="GetOrderRequest" type="OrderIdRequest"/>
@@ -33,7 +39,8 @@
             <xs:sequence>
                 <xs:element name="orderId" type="Text"/>
                 <xs:element name="customerId" type="Text"/>
-                <xs:element name="deliveryAddress" type="Text"/>
+                <xs:element name="recipient" type="CmsRecipient"/>
+                <xs:element name="deliveryAddress" type="CmsAddress"/>
                 <xs:element name="status" type="CmsOrderStatus"/>
             </xs:sequence>
         </xs:complexType>
@@ -48,6 +55,22 @@
             </xs:sequence>
         </xs:complexType>
     </xs:element>
+
+    <!-- Who receives the delivery. It can be someone other than the customer. -->
+    <xs:complexType name="CmsRecipient">
+        <xs:sequence>
+            <xs:element name="name" type="Text"/>
+            <xs:element name="phone" type="Text"/>
+        </xs:sequence>
+    </xs:complexType>
+
+    <xs:complexType name="CmsAddress">
+        <xs:sequence>
+            <xs:element name="street" type="Text"/>
+            <xs:element name="city" type="Text"/>
+            <xs:element name="postalCode" type="Text" minOccurs="0"/>
+        </xs:sequence>
+    </xs:complexType>
 
     <xs:complexType name="CmsOrderItem">
         <xs:sequence>
@@ -100,6 +123,14 @@
         <xs:restriction base="xs:string">
             <xs:enumeration value="ACTIVE"/>
             <xs:enumeration value="CANCELLED"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="CmsCancelReason">
+        <xs:restriction base="xs:string">
+            <!-- It couldn't be placed, such as because of an outage or a rejection -->
+            <xs:enumeration value="ORDER_FAILED"/>
+            <xs:enumeration value="CUSTOMER_REQUEST"/>
         </xs:restriction>
     </xs:simpleType>
 
