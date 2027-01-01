@@ -30,7 +30,7 @@ repositories {
 dependencyManagement {
 	imports {
 		mavenBom("org.springframework.boot:spring-boot-dependencies:3.3.5")
-		mavenBom("org.springframework.cloud:spring-cloud-dependencies:2023.0.3")
+		mavenBom("org.springframework.cloud:spring-cloud-dependencies:2026.0.1")
 	}
 }
 
