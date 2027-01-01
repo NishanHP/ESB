@@ -9,7 +9,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.kafka.listener.ConsumerRecordRecoverer;
 
 /**
- * Runs when a message is given up on: marks the saga as failed, undoes its steps, then sends the
+ * Runs when a new order is given up on: marks the saga as failed, undoes its steps, then sends the
  * message to the dead-letter topic. If any part throws, Kafka redelivers the message, so it is never lost.
  */
 @RequiredArgsConstructor
@@ -22,7 +22,7 @@ public class FailedOrderRecoverer implements ConsumerRecordRecoverer {
 
     @Override
     public void accept(ConsumerRecord<?, ?> record, Exception exception) {
-        Throwable cause = findCause(exception);
+        Throwable cause = IntegrationException.unwrap(exception);
         String failedStep = cause instanceof IntegrationException e ? e.getFailedStep() : "ESB";
         log.error("Giving up on message {}-{}@{}, failed at {}",
                 record.topic(), record.partition(), record.offset(), failedStep, exception);
@@ -32,15 +32,6 @@ public class FailedOrderRecoverer implements ConsumerRecordRecoverer {
             sagaCompensator.compensate(orderId);
         }
         deadLetterPublisher.accept(record, exception);
-    }
-
-    // Spring Kafka wraps listener exceptions, so look for ours first, then fall back to the root cause
-    private static Throwable findCause(Throwable error) {
-        Throwable current = error;
-        while (!(current instanceof IntegrationException) && current.getCause() != null) {
-            current = current.getCause();
-        }
-        return current;
     }
 
     // The value is null when the message couldn't be read as JSON

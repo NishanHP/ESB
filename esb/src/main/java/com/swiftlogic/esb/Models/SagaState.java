@@ -28,6 +28,10 @@ public class SagaState {
     @Column(name = "order_id", nullable = false, unique = true)
     private String orderId;
 
+    // Kept because the warehouse only reports the orderId when an order is ready
+    @Column(name = "delivery_address", columnDefinition = "text")
+    private String deliveryAddress;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status")
     private SagaStatus status;
@@ -56,6 +60,18 @@ public class SagaState {
 
     @Column(name = "error_message", length = 1000)
     private String errorMessage;
+
+    // Failed rollback attempts so far. Nullable, so the column can be added to a table that has rows.
+    @Column(name = "compensation_attempts")
+    private Integer compensationAttempts;
+
+    // When the retry job may try the rollback again
+    @Column(name = "next_compensation_at")
+    private LocalDateTime nextCompensationAt;
+
+    // Set while a rollback is running, so only one runs at a time
+    @Column(name = "compensation_locked_until")
+    private LocalDateTime compensationLockedUntil;
 
     // Stops two ESB instances from overwriting each other's updates
     @Version

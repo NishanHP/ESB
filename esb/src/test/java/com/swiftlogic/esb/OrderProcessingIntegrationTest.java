@@ -3,20 +3,33 @@ package com.swiftlogic.esb;
 import com.swiftlogic.esb.Adaptor.CmsAdaptorClient;
 import com.swiftlogic.esb.Adaptor.RosAdaptorClient;
 import com.swiftlogic.esb.Adaptor.WmsAdaptorClient;
+import com.swiftlogic.esb.Adaptor.WarehouseEventsServer;
+import com.swiftlogic.esb.Exceptions.IntegrationException;
+import com.swiftlogic.esb.Exceptions.NonRetryableIntegrationException;
+import com.swiftlogic.esb.Exceptions.ServiceOutageException;
 import com.swiftlogic.esb.Interface.SagaStateRepository;
 import com.swiftlogic.esb.Models.IntegrationMessage;
 import com.swiftlogic.esb.Models.Order;
+import com.swiftlogic.esb.Models.OrderReadyEvent;
 import com.swiftlogic.esb.Models.Package;
+import com.swiftlogic.esb.Models.RosRequest;
 import com.swiftlogic.esb.Models.SagaState;
 import com.swiftlogic.esb.Models.SagaStatus;
 import com.swiftlogic.esb.Models.SagaStep;
+import com.swiftlogic.esb.Orchestrator.SagaCompensator;
+import com.swiftlogic.esb.grpc.OrderReadyRequest;
+import com.swiftlogic.esb.grpc.WarehouseEventsGrpc;
 import feign.FeignException;
 import feign.Request;
 import feign.Response;
-import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
+import io.grpc.Status;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.mockito.stubbing.Stubber;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -30,12 +43,15 @@ import org.springframework.test.context.ActiveProfiles;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
@@ -55,49 +71,159 @@ class OrderProcessingIntegrationTest {
 
     @Autowired private KafkaTemplate<String, Object> kafkaTemplate;
     @Autowired private SagaStateRepository sagas;
+    @Autowired private SagaCompensator compensator;
+    @Autowired private WarehouseEventsServer warehouseEvents;
     @Autowired private EmbeddedKafkaBroker broker;
     @MockBean private CmsAdaptorClient cms;
     @MockBean private WmsAdaptorClient wms;
     @MockBean private RosAdaptorClient ros;
 
     @Test
-    void duplicateOrderIsProcessedOnce() {
-        String orderId = newOrderId();
-        send(orderId, "1 Main St");
-        send(orderId, "1 Main St");
-        // Messages are handled in order, so once this one is done the duplicate was handled too
-        String marker = newOrderId();
-        send(marker, "1 Main St");
+    void newOrderIsPlacedAndThenWaitsForTheWarehouse() {
+        String orderId = place();
 
+        verify(cms).createOrder(any());
+        verify(wms).addPackages(any());
+        verify(ros, never()).addDeliveryPoints(any());
+        assertThat(saga(orderId).getCompletedAt()).isNull();
+    }
+
+    @Test
+    void readyOrderIsRoutedToItsAddress() {
+        String orderId = place();
+        ready(orderId);
+
+        awaitStatus(orderId, SagaStatus.COMPLETED);
+        ArgumentCaptor<RosRequest> request = ArgumentCaptor.forClass(RosRequest.class);
+        verify(ros).addDeliveryPoints(request.capture());
+        assertThat(request.getValue().getOrderId()).isEqualTo(orderId);
+        assertThat(request.getValue().getAddress()).isEqualTo("1 Main St");
+    }
+
+    @Test
+    void warehouseReportsReadyOrdersOverGrpc() {
+        ManagedChannel channel = ManagedChannelBuilder.forAddress("localhost", warehouseEvents.getPort())
+                .usePlaintext().build();
+        try {
+            var gateway = WarehouseEventsGrpc.newBlockingStub(channel);
+            String orderId = place();
+
+            gateway.orderReady(OrderReadyRequest.newBuilder().setOrderId(orderId).build());
+            awaitStatus(orderId, SagaStatus.COMPLETED);
+
+            assertThatThrownBy(() -> gateway.orderReady(OrderReadyRequest.getDefaultInstance()))
+                    .satisfies(e -> assertThat(Status.fromThrowable(e).getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT));
+        } finally {
+            channel.shutdownNow();
+        }
+    }
+
+    @Test
+    void duplicateMessagesAreProcessedOnce() {
+        String orderId = place();
+        send(orderId, "1 Main St");
+        String marker = place(); // messages are handled in order, so the duplicate is done too
+        verify(cms, times(2)).createOrder(any());
+
+        ready(orderId);
+        ready(orderId);
+        ready(marker);
         awaitStatus(marker, SagaStatus.COMPLETED);
-        assertThat(saga(orderId).getStatus()).isEqualTo(SagaStatus.COMPLETED);
-        verify(cms, times(2)).createOrder(any()); // one for the order, one for the marker
         verify(ros, times(2)).addDeliveryPoints(any());
     }
 
     @Test
+    void rosOutageIsRetriedUntilItEndsAndNeverCancels() {
+        // Five attempts, one more than an ordinary failure gets
+        failRos(503, 4);
+
+        String orderId = place();
+        ready(orderId);
+
+        awaitStatus(orderId, SagaStatus.COMPLETED);
+        verify(ros, times(5)).addDeliveryPoints(any());
+        assertNothingCancelled();
+    }
+
+    @Test
+    void orderRejectedByRosIsHeldAndCanBeResent() {
+        failRos(422, 1);
+
+        String orderId = place();
+        ready(orderId);
+        awaitDeadLetter("order-ready.dlt", orderId);
+        assertThat(saga(orderId).getStatus()).isEqualTo(SagaStatus.ROS_ON_HOLD);
+        assertThat(saga(orderId).getErrorMessage()).contains("422");
+        assertNothingCancelled();
+
+        ready(orderId);
+        awaitStatus(orderId, SagaStatus.COMPLETED);
+        assertThat(saga(orderId).getErrorMessage()).isNull();
+    }
+
+    @Test
+    void orderThatKeepsBreakingRosDoesNotBlockTheNextOne() {
+        failRos(500, 4);
+
+        String broken = place();
+        String next = place();
+        ready(broken);
+        ready(next);
+
+        awaitStatus(next, SagaStatus.COMPLETED);
+        assertThat(saga(broken).getStatus()).isEqualTo(SagaStatus.ROS_ON_HOLD);
+        assertNothingCancelled();
+    }
+
+    @Test
+    void brokenDuplicateDoesNotCancelAPlacedOrder() {
+        String orderId = place();
+        send(orderId, null);
+
+        awaitDeadLetter(orderId);
+        assertThat(saga(orderId).getStatus()).isEqualTo(SagaStatus.WMS_ADD_PACKAGE);
+        assertNothingCancelled();
+    }
+
+    @Test
+    void readyMessageForAnUnknownOrCancelledOrderIsDeadLettered() {
+        String unknown = newOrderId();
+        ready(unknown);
+        awaitDeadLetter("order-ready.dlt", unknown);
+
+        doThrow(wmsRejected()).when(wms).addPackages(any());
+        String cancelled = newOrderId();
+        send(cancelled, "1 Main St");
+        awaitDeadLetter(cancelled);
+        ready(cancelled);
+        awaitDeadLetter("order-ready.dlt", cancelled);
+
+        assertRolledBack(cancelled);
+        verify(ros, never()).addDeliveryPoints(any());
+    }
+
+    @Test
     void temporaryFailureResumesAtTheFailedStep() {
-        FeignException unavailable = feignError(503);
-        doThrow(unavailable).doNothing().when(wms).addPackageRequest(any());
+        doThrow(wmsDown()).doNothing().when(wms).addPackages(any());
 
         String orderId = newOrderId();
         send(orderId, "1 Main St");
 
-        awaitStatus(orderId, SagaStatus.COMPLETED);
+        awaitStatus(orderId, SagaStatus.WMS_ADD_PACKAGE);
         verify(cms, times(1)).createOrder(any());
-        verify(wms, times(2)).addPackageRequest(any());
+        verify(wms, times(2)).addPackages(any());
     }
 
     @Test
     void permanentFailureIsDeadLetteredWithoutRetry() {
-        doThrow(feignError(422)).when(wms).addPackageRequest(any());
+        doThrow(wmsRejected()).when(wms).addPackages(any());
 
         String orderId = newOrderId();
         send(orderId, "1 Main St");
 
         awaitDeadLetter(orderId);
         assertThat(saga(orderId).getFailedStep()).isEqualTo("WMS");
-        verify(wms, times(1)).addPackageRequest(any());
+        verify(wms, times(1)).addPackages(any());
         verify(ros, never()).addDeliveryPoints(any());
     }
 
@@ -111,13 +237,13 @@ class OrderProcessingIntegrationTest {
         awaitDeadLetter(orderId);
         assertRolledBack(orderId);
         verify(cms).cancelOrder(orderId);
-        verify(wms, never()).removePackage(any());
+        verify(wms, never()).cancelOrder(any());
         verify(ros, never()).removeDeliveryPoints(any());
     }
 
     @Test
     void wmsFailureCancelsWmsThenCms() {
-        doThrow(feignError(422)).when(wms).addPackageRequest(any());
+        doThrow(wmsRejected()).when(wms).addPackages(any());
 
         String orderId = newOrderId();
         send(orderId, "1 Main St");
@@ -125,30 +251,15 @@ class OrderProcessingIntegrationTest {
         awaitDeadLetter(orderId);
         assertRolledBack(orderId);
         InOrder inOrder = inOrder(cms, wms);
-        inOrder.verify(wms).removePackage(orderId);
+        inOrder.verify(wms).cancelOrder(orderId);
         inOrder.verify(cms).cancelOrder(orderId);
         verify(ros, never()).removeDeliveryPoints(any());
     }
 
     @Test
-    void rosFailureCancelsEverythingInReverse() {
-        doThrow(feignError(422)).when(ros).addDeliveryPoints(any());
-
-        String orderId = newOrderId();
-        send(orderId, "1 Main St");
-
-        awaitDeadLetter(orderId);
-        assertRolledBack(orderId);
-        InOrder inOrder = inOrder(cms, wms, ros);
-        inOrder.verify(ros).removeDeliveryPoints(orderId);
-        inOrder.verify(wms).removePackage(orderId);
-        inOrder.verify(cms).cancelOrder(orderId);
-    }
-
-    @Test
     void cancellingSomethingThatIsNotThereCountsAsUndone() {
-        doThrow(feignError(422)).when(wms).addPackageRequest(any());
-        doThrow(feignError(404)).when(wms).removePackage(any());
+        doThrow(wmsRejected()).when(wms).addPackages(any());
+        doThrow(feignError(404)).when(cms).cancelOrder(any());
 
         String orderId = newOrderId();
         send(orderId, "1 Main St");
@@ -159,24 +270,23 @@ class OrderProcessingIntegrationTest {
 
     @Test
     void replayAfterRollbackRunsEveryStepAgain() {
-        doThrow(feignError(422)).doNothing().when(ros).addDeliveryPoints(any());
+        doThrow(wmsRejected()).doNothing().when(wms).addPackages(any());
 
         String orderId = newOrderId();
         send(orderId, "1 Main St");
         awaitDeadLetter(orderId);
         send(orderId, "1 Main St");
 
-        awaitStatus(orderId, SagaStatus.COMPLETED);
+        awaitStatus(orderId, SagaStatus.WMS_ADD_PACKAGE);
         assertThat(saga(orderId).getFailedAt()).isNull();
         verify(cms, times(2)).createOrder(any());
-        verify(wms, times(2)).addPackageRequest(any());
-        verify(ros, times(2)).addDeliveryPoints(any());
+        verify(wms, times(2)).addPackages(any());
     }
 
     @Test
     void failedCancelDoesNotStopTheOthersAndIsFinishedOnReplay() {
-        doThrow(feignError(422)).doNothing().when(ros).addDeliveryPoints(any());
-        doThrow(feignError(503)).doNothing().when(wms).removePackage(any());
+        doThrow(wmsRejected()).doNothing().when(wms).addPackages(any());
+        doThrow(wmsDown()).doNothing().when(wms).cancelOrder(any());
 
         String orderId = newOrderId();
         send(orderId, "1 Main St");
@@ -185,11 +295,57 @@ class OrderProcessingIntegrationTest {
         verify(cms, times(1)).cancelOrder(orderId);
 
         send(orderId, "1 Main St");
-        awaitStatus(orderId, SagaStatus.COMPLETED);
+        awaitStatus(orderId, SagaStatus.WMS_ADD_PACKAGE);
         InOrder inOrder = inOrder(cms, wms);
         inOrder.verify(cms).createOrder(any());
-        inOrder.verify(wms, times(2)).removePackage(orderId);
+        inOrder.verify(wms, times(2)).cancelOrder(orderId);
         inOrder.verify(cms).createOrder(any());
+    }
+
+    @Test
+    void retryJobFinishesAFailedRollbackOnceItIsDue() throws InterruptedException {
+        String orderId = failWithBrokenWmsCancel(1);
+        SagaState failed = saga(orderId);
+        assertThat(failed.getCompensationAttempts()).isEqualTo(1);
+        assertThat(failed.getNextCompensationAt()).isAfter(LocalDateTime.now().plusSeconds(30));
+
+        Thread.sleep(2500); // the job runs every second in tests, but this order isn't due yet
+        verify(wms, times(1)).cancelOrder(orderId);
+
+        updateSaga(orderId, saga -> saga.setNextCompensationAt(LocalDateTime.now()));
+        awaitStatus(orderId, SagaStatus.CMS_COMPENSATED);
+        assertRolledBack(orderId);
+        assertThat(saga(orderId).getNextCompensationAt()).isNull();
+        verify(wms, times(2)).cancelOrder(orderId);
+    }
+
+    @Test
+    void retryJobWaitsLongerAfterEachFailure() {
+        String orderId = failWithBrokenWmsCancel(2);
+
+        updateSaga(orderId, saga -> saga.setNextCompensationAt(LocalDateTime.now()));
+
+        await().atMost(TIMEOUT).untilAsserted(() ->
+                assertThat(saga(orderId).getCompensationAttempts()).isEqualTo(2));
+        assertThat(saga(orderId).getStatus()).isEqualTo(SagaStatus.WMS_COMPENSATION_FAILED);
+        assertThat(saga(orderId).getNextCompensationAt()).isAfter(LocalDateTime.now().plusSeconds(90));
+    }
+
+    @Test
+    void onlyOneRollbackRunsAtATime() throws InterruptedException {
+        String orderId = failWithBrokenWmsCancel(1);
+        updateSaga(orderId, saga -> {
+            saga.setNextCompensationAt(LocalDateTime.now());
+            saga.setCompensationLockedUntil(LocalDateTime.now().plusMinutes(5));
+        });
+
+        assertThat(compensator.compensate(orderId)).isFalse();
+        Thread.sleep(2500); // the job must skip it too
+        verify(wms, times(1)).cancelOrder(orderId);
+
+        // An expired lock, as left by a crash, no longer blocks the job
+        updateSaga(orderId, saga -> saga.setCompensationLockedUntil(LocalDateTime.now().minusSeconds(1)));
+        awaitStatus(orderId, SagaStatus.CMS_COMPENSATED);
     }
 
     @Test
@@ -209,8 +365,59 @@ class OrderProcessingIntegrationTest {
         String orderId = newOrderId();
         send(orderId, "1 Main St");
 
-        awaitStatus(orderId, SagaStatus.COMPLETED);
+        awaitStatus(orderId, SagaStatus.WMS_ADD_PACKAGE);
         awaitDeadLetter(text);
+    }
+
+    /** Sends an order that WMS rejects and whose WMS cancel fails the given number of times. */
+    private String failWithBrokenWmsCancel(int failures) {
+        doThrow(wmsRejected()).when(wms).addPackages(any());
+        Stubber cancel = doThrow(wmsDown());
+        for (int i = 1; i < failures; i++) {
+            cancel = cancel.doThrow(wmsDown());
+        }
+        cancel.doNothing().when(wms).cancelOrder(any());
+
+        String orderId = newOrderId();
+        send(orderId, "1 Main St");
+        awaitDeadLetter(orderId);
+        assertThat(saga(orderId).getStatus()).isEqualTo(SagaStatus.WMS_COMPENSATION_FAILED);
+        return orderId;
+    }
+
+    private void failRos(int status, int times) {
+        Stubber calls = doThrow(feignError(status));
+        for (int i = 1; i < times; i++) {
+            calls = calls.doThrow(feignError(status));
+        }
+        calls.doNothing().when(ros).addDeliveryPoints(any());
+    }
+
+    /** Places an order and waits until it is with the warehouse. */
+    private String place() {
+        String orderId = newOrderId();
+        send(orderId, "1 Main St");
+        awaitStatus(orderId, SagaStatus.WMS_ADD_PACKAGE);
+        return orderId;
+    }
+
+    private void ready(String orderId) {
+        kafkaTemplate.send("order-ready", orderId, IntegrationMessage.<OrderReadyEvent>builder()
+                .correlationId(orderId)
+                .payload(new OrderReadyEvent(orderId))
+                .build());
+    }
+
+    private void assertNothingCancelled() {
+        verify(cms, never()).cancelOrder(any());
+        verify(wms, never()).cancelOrder(any());
+        verify(ros, never()).removeDeliveryPoints(any());
+    }
+
+    private void updateSaga(String orderId, Consumer<SagaState> change) {
+        SagaState saga = saga(orderId);
+        change.accept(saga);
+        sagas.save(saga);
     }
 
     private void send(String orderId, String address) {
@@ -241,11 +448,15 @@ class OrderProcessingIntegrationTest {
     }
 
     private void awaitDeadLetter(String text) {
+        awaitDeadLetter("new-order.dlt", text);
+    }
+
+    private void awaitDeadLetter(String topic, String text) {
         var props = KafkaTestUtils.consumerProps(UUID.randomUUID().toString(), "false", broker);
         props.put("auto.offset.reset", "earliest");
-        try (Consumer<String, String> consumer = new DefaultKafkaConsumerFactory<>(
+        try (var consumer = new DefaultKafkaConsumerFactory<String, String>(
                 props, new StringDeserializer(), new StringDeserializer()).createConsumer()) {
-            consumer.subscribe(List.of("new-order.dlt"));
+            consumer.subscribe(List.of(topic));
             await().atMost(TIMEOUT).until(() ->
                     StreamSupport.stream(consumer.poll(Duration.ofMillis(500)).spliterator(), false)
                             .anyMatch(record -> record.value().contains(text)));
@@ -254,6 +465,14 @@ class OrderProcessingIntegrationTest {
 
     private static String newOrderId() {
         return "ORD-" + UUID.randomUUID();
+    }
+
+    private static IntegrationException wmsDown() {
+        return new ServiceOutageException("WMS", "WMS is unavailable", null);
+    }
+
+    private static IntegrationException wmsRejected() {
+        return new NonRetryableIntegrationException("WMS", "WMS rejected the request", null);
     }
 
     private static FeignException feignError(int status) {

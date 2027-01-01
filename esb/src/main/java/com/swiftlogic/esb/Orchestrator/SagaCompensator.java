@@ -1,20 +1,24 @@
 package com.swiftlogic.esb.Orchestrator;
 
 import com.swiftlogic.esb.Adaptor.CmsAdaptorClient;
-import com.swiftlogic.esb.Adaptor.RosAdaptorClient;
 import com.swiftlogic.esb.Adaptor.WmsAdaptorClient;
+import com.swiftlogic.esb.Exceptions.IntegrationException;
 import com.swiftlogic.esb.Models.SagaState;
 import com.swiftlogic.esb.Models.SagaStatus;
 import com.swiftlogic.esb.Models.SagaStep;
 import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
 
-/** Undoes a failed order by cancelling its steps in reverse order. */
+/**
+ * Undoes an order that couldn't be placed by cancelling its steps in reverse order.
+ * ROS is not here on purpose: once an order is packed, it only goes forward.
+ */
 @Component
 @RequiredArgsConstructor
 @Slf4j
@@ -22,26 +26,26 @@ public class SagaCompensator {
 
     private final CmsAdaptorClient cmsAdaptorClient;
     private final WmsAdaptorClient wmsAdaptorClient;
-    private final RosAdaptorClient rosAdaptorClient;
     private final SagaOrchestrator sagaOrchestrator;
 
     /**
      * Cancels the completed steps and also the one that failed, because a call that timed out
      * may still have taken effect. One failed cancel doesn't stop the others.
      * Safe to run again.
-     * @return true if everything was undone
+     * @return true if everything was undone, false if a cancel failed or another rollback is running
      */
     public boolean compensate(String orderId) {
+        if (!lock(orderId)) {
+            log.info("Not rolling back order {}: nothing to undo, or a rollback is already running", orderId);
+            return false;
+        }
+
         SagaState saga = sagaOrchestrator.getSagaByOrderId(orderId);
         List<SagaStatus> failures = new ArrayList<>();
 
-        // Each step can only have been tried if the one before it completed
-        if (saga.hasCompleted(SagaStep.WMS_ADD_PACKAGE)
-                && !cancel("ROS", orderId, () -> rosAdaptorClient.removeDeliveryPoints(orderId))) {
-            failures.add(SagaStatus.ROS_COMPENSATION_FAILED);
-        }
+        // WMS can only have been tried if CMS completed
         if (saga.hasCompleted(SagaStep.CMS_ORDER_CREATED)
-                && !cancel("WMS", orderId, () -> wmsAdaptorClient.removePackage(orderId))) {
+                && !cancel("WMS", orderId, () -> wmsAdaptorClient.cancelOrder(orderId))) {
             failures.add(SagaStatus.WMS_COMPENSATION_FAILED);
         }
         if (!cancel("CMS", orderId, () -> cmsAdaptorClient.cancelOrder(orderId))) {
@@ -57,6 +61,14 @@ public class SagaCompensator {
         return false;
     }
 
+    private boolean lock(String orderId) {
+        try {
+            return sagaOrchestrator.lockForCompensation(orderId);
+        } catch (OptimisticLockingFailureException e) {
+            return false; // Another rollback claimed it at the same moment
+        }
+    }
+
     private boolean cancel(String system, String orderId, Runnable call) {
         try {
             call.run();
@@ -65,7 +77,7 @@ public class SagaCompensator {
         } catch (FeignException.NotFound e) {
             log.info("Order {} was not in {}, nothing to cancel", orderId, system);
             return true;
-        } catch (FeignException e) {
+        } catch (FeignException | IntegrationException e) {
             log.error("Could not cancel order {} in {}", orderId, system, e);
             return false;
         }

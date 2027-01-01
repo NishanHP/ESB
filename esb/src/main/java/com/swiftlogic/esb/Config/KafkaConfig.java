@@ -4,10 +4,14 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.swiftlogic.esb.Exceptions.IntegrationException;
 import com.swiftlogic.esb.Exceptions.NonRetryableIntegrationException;
+import com.swiftlogic.esb.Exceptions.ServiceOutageException;
 import com.swiftlogic.esb.Models.IntegrationMessage;
 import com.swiftlogic.esb.Models.Order;
+import com.swiftlogic.esb.Models.OrderReadyEvent;
 import com.swiftlogic.esb.Orchestrator.FailedOrderRecoverer;
+import com.swiftlogic.esb.Orchestrator.HeldOrderRecoverer;
 import com.swiftlogic.esb.Orchestrator.SagaCompensator;
 import com.swiftlogic.esb.Orchestrator.SagaOrchestrator;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -17,13 +21,13 @@ import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.annotation.EnableKafka;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.config.TopicBuilder;
-import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -36,6 +40,8 @@ import org.springframework.kafka.support.serializer.DelegatingByTypeSerializer;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 import org.springframework.kafka.support.serializer.JsonDeserializer;
 import org.springframework.kafka.support.serializer.JsonSerializer;
+import org.springframework.util.backoff.BackOff;
+import org.springframework.util.backoff.ExponentialBackOff;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -49,6 +55,9 @@ public class KafkaConfig {
 
     @Value("${esb.kafka.topics.new-order}")
     private String newOrderTopic;
+
+    @Value("${esb.kafka.topics.order-ready}")
+    private String orderReadyTopic;
 
     @Value("${esb.kafka.dead-letter-suffix}")
     private String deadLetterSuffix;
@@ -72,6 +81,16 @@ public class KafkaConfig {
         return TopicBuilder.name(newOrderTopic + deadLetterSuffix).partitions(1).replicas(1).build();
     }
 
+    @Bean
+    public NewTopic orderReadyTopic() {
+        return TopicBuilder.name(orderReadyTopic).partitions(1).replicas(1).build();
+    }
+
+    @Bean
+    public NewTopic orderReadyDeadLetterTopic() {
+        return TopicBuilder.name(orderReadyTopic + deadLetterSuffix).partitions(1).replicas(1).build();
+    }
+
     //producer config
     @Bean
     public ProducerFactory<String, Object> producerFactory(ObjectMapper objectMapper) {
@@ -79,6 +98,7 @@ public class KafkaConfig {
         configProps.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
         configProps.put(ProducerConfig.ACKS_CONFIG, "all");
         configProps.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
+        configProps.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, 5000); // fail fast if Kafka is down
 
         // Messages that couldn't be parsed are dead-lettered as their original bytes
         DelegatingByTypeSerializer valueSerializer = new DelegatingByTypeSerializer(Map.of(
@@ -93,52 +113,80 @@ public class KafkaConfig {
     }
 
     //consumer config
-    @Bean
-    public ConsumerFactory<String, IntegrationMessage<Order>> consumerFactory(ObjectMapper objectMapper) {
-        Map<String, Object> config = new HashMap<>();
-        config.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
-        config.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
-        config.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
 
-        // false: always read as an order message, whatever type headers the sender set
-        JsonDeserializer<IntegrationMessage<Order>> json =
-                new JsonDeserializer<>(new TypeReference<IntegrationMessage<Order>>() {}, objectMapper, false);
-        return new DefaultKafkaConsumerFactory<>(
-                config, new StringDeserializer(), new ErrorHandlingDeserializer<>(json));
+    /** New orders: a few quick retries, then the order is rolled back and dead-lettered. */
+    @Bean
+    public DefaultErrorHandler newOrderErrorHandler(KafkaTemplate<String, Object> kafkaTemplate,
+                                                    SagaOrchestrator sagaOrchestrator,
+                                                    SagaCompensator sagaCompensator) {
+        DefaultErrorHandler errorHandler = new DefaultErrorHandler(
+                new FailedOrderRecoverer(sagaOrchestrator, sagaCompensator, deadLetterPublisher(kafkaTemplate)),
+                fewRetries());
+        errorHandler.addNotRetryableExceptions(NonRetryableIntegrationException.class);
+        return errorHandler;
     }
 
     /**
-     * Retries temporary failures after 1, 2 and 4 seconds, then dead-letters the message.
-     * Permanent failures and unreadable messages are dead-lettered at once.
+     * Packed orders: retried for as long as ROS is down, and never cancelled. Waiting here holds up the
+     * orders behind, but they all need ROS too. Any other failure puts just that order on hold.
      */
     @Bean
-    public DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<String, Object> kafkaTemplate,
-                                                 SagaOrchestrator sagaOrchestrator,
-                                                 SagaCompensator sagaCompensator) {
-        // A partition of -1 lets Kafka choose one
-        DeadLetterPublishingRecoverer deadLetterPublisher = new DeadLetterPublishingRecoverer(kafkaTemplate,
-                (record, exception) -> new TopicPartition(record.topic() + deadLetterSuffix, -1));
-
-        ExponentialBackOffWithMaxRetries backOff = new ExponentialBackOffWithMaxRetries(3);
-        backOff.setInitialInterval(1000);
-        backOff.setMultiplier(2);
+    public DefaultErrorHandler orderReadyErrorHandler(KafkaTemplate<String, Object> kafkaTemplate,
+                                                      SagaOrchestrator sagaOrchestrator) {
+        BackOff fewRetries = fewRetries();
+        ExponentialBackOff untilRosIsBack = new ExponentialBackOff(1000, 2);
+        untilRosIsBack.setMaxInterval(60_000); // well below Kafka's 5-minute limit between polls
 
         DefaultErrorHandler errorHandler = new DefaultErrorHandler(
-                new FailedOrderRecoverer(sagaOrchestrator, sagaCompensator, deadLetterPublisher), backOff);
+                new HeldOrderRecoverer(sagaOrchestrator, deadLetterPublisher(kafkaTemplate)), fewRetries);
+        errorHandler.setBackOffFunction((record, exception) ->
+                IntegrationException.unwrap(exception) instanceof ServiceOutageException ? untilRosIsBack : fewRetries);
         errorHandler.addNotRetryableExceptions(NonRetryableIntegrationException.class);
         return errorHandler;
     }
 
     @Bean
     public ConcurrentKafkaListenerContainerFactory<String, IntegrationMessage<Order>> kafkaListenerContainerFactory(
-            ConsumerFactory<String, IntegrationMessage<Order>> consumerFactory,
-            DefaultErrorHandler kafkaErrorHandler) {
-        ConcurrentKafkaListenerContainerFactory<String, IntegrationMessage<Order>> factory =
-                new ConcurrentKafkaListenerContainerFactory<>();
-        factory.setConsumerFactory(consumerFactory);
-        factory.setCommonErrorHandler(kafkaErrorHandler);
+            ObjectMapper objectMapper, @Qualifier("newOrderErrorHandler") DefaultErrorHandler errorHandler) {
+        return listenerFactory(new TypeReference<>() {}, objectMapper, errorHandler);
+    }
+
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<String, IntegrationMessage<OrderReadyEvent>> orderReadyListenerContainerFactory(
+            ObjectMapper objectMapper, @Qualifier("orderReadyErrorHandler") DefaultErrorHandler errorHandler) {
+        return listenerFactory(new TypeReference<>() {}, objectMapper, errorHandler);
+    }
+
+    private <T> ConcurrentKafkaListenerContainerFactory<String, T> listenerFactory(
+            TypeReference<T> messageType, ObjectMapper objectMapper, DefaultErrorHandler errorHandler) {
+        Map<String, Object> config = new HashMap<>();
+        config.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        config.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        config.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+
+        // false: always read as messageType, whatever type headers the sender set
+        JsonDeserializer<T> json = new JsonDeserializer<>(messageType, objectMapper, false);
+
+        ConcurrentKafkaListenerContainerFactory<String, T> factory = new ConcurrentKafkaListenerContainerFactory<>();
+        factory.setConsumerFactory(new DefaultKafkaConsumerFactory<>(
+                config, new StringDeserializer(), new ErrorHandlingDeserializer<>(json)));
+        factory.setCommonErrorHandler(errorHandler);
         // Commit each message once the listener returns, or once it has been dead-lettered
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);
         return factory;
+    }
+
+    private DeadLetterPublishingRecoverer deadLetterPublisher(KafkaTemplate<String, Object> kafkaTemplate) {
+        // A partition of -1 lets Kafka choose one
+        return new DeadLetterPublishingRecoverer(kafkaTemplate,
+                (record, exception) -> new TopicPartition(record.topic() + deadLetterSuffix, -1));
+    }
+
+    // Tries again after 1, 2 and 4 seconds
+    private static BackOff fewRetries() {
+        ExponentialBackOffWithMaxRetries backOff = new ExponentialBackOffWithMaxRetries(3);
+        backOff.setInitialInterval(1000);
+        backOff.setMultiplier(2);
+        return backOff;
     }
 }
