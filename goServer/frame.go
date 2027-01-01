@@ -43,7 +43,7 @@ func writeFrame(w io.Writer, body []byte) error {
 		return fmt.Errorf("%w: length %d", errBadFrame, len(body))
 	}
 	frame := make([]byte, headerSize+len(body))
-	binary.BigEndian.PutUint32(frame, uint32(len(body)))
+	binary.BigEndian.PutUint32(frame, uint32(len(body))) //nolint:gosec // at most maxFrameSize
 	copy(frame[headerSize:], body)
 	_, err := w.Write(frame)
 	return err

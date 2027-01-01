@@ -1,6 +1,8 @@
 // The WMS gateway translates between the ESB (gRPC) and the WMS (length-prefixed JSON over TCP).
 package main
 
+//go:generate protoc -I ../proto --go_out=. --go_opt=module=wms-gateway --go-grpc_out=. --go-grpc_opt=module=wms-gateway ../proto/wms_gateway.proto
+
 import (
 	"context"
 	"log"
@@ -54,7 +56,7 @@ func main() {
 	go func() {
 		<-ctx.Done()
 		log.Print("shutting down")
-		eventsListener.Close()
+		_ = eventsListener.Close()
 		server.GracefulStop()
 	}()
 

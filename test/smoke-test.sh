@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Sends real orders through the whole system.
+# Needs the containers from docker-compose.yml and a running ESB.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export MSYS_NO_PATHCONV=1 # keeps Git Bash on Windows from rewriting the paths used inside containers
+
+run="$(date +%s)"
+
+send_order() {
+  local payload='{"orderId":"'"$1"'","customerId":"C1","customerAddress":"1 Main St","packages":[{"packageId":"PKG1","weight":2.5}]}'
+  echo '{"correlationId":"'"$1"'","payload":'"$payload"'}' |
+    docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh \
+      --bootstrap-server localhost:9092 --topic new-order
+}
+
+mark_packed() {
+  curl --fail --silent --show-error --request POST "http://localhost:8002/orders/$1/ready"
+  echo
+}
+
+status_of() {
+  docker compose exec -T postgres psql -U esb -d esb -tAc \
+    "select status from saga_state where order_id = '$1'" 2>/dev/null | tr -d '\r' || true
+}
+
+# wait_for <order> <status> <seconds>
+wait_for() {
+  local status="" end=$((SECONDS + $3))
+  while ((SECONDS < end)); do
+    status="$(status_of "$1")"
+    if [[ "$status" == "$2" ]]; then
+      echo "ok: $1 is $2"
+      return
+    fi
+    sleep 1
+  done
+  echo "FAILED: $1 is '${status:-missing}', expected $2" >&2
+  exit 1
+}
+
+echo "--- An order is placed, packed and routed"
+order="SMOKE-$run-1"
+send_order "$order"
+wait_for "$order" WMS_ADD_PACKAGE 90 # includes the time the ESB needs to start
+mark_packed "$order"
+wait_for "$order" COMPLETED 30
+
+echo "--- A packed order survives a ROS outage"
+order="SMOKE-$run-2"
+send_order "$order"
+wait_for "$order" WMS_ADD_PACKAGE 30
+trap 'docker compose start ros' EXIT
+docker compose stop ros
+mark_packed "$order"
+wait_for "$order" ORDER_READY 30
+sleep 10 # longer than the quick retries
+wait_for "$order" ORDER_READY 5
+docker compose start ros
+trap - EXIT
+wait_for "$order" COMPLETED 90
+
+echo "Smoke test passed"

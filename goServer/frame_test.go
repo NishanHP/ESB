@@ -23,7 +23,7 @@ func TestFramesSurviveSplitAndJoinedReads(t *testing.T) {
 			t.Fatalf("got %q, %v, want %q", got, err, want)
 		}
 	}
-	if _, err := readFrame(r); err != io.EOF {
+	if _, err := readFrame(r); !errors.Is(err, io.EOF) {
 		t.Fatalf("got %v, want io.EOF after the last frame", err)
 	}
 }

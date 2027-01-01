@@ -41,7 +41,7 @@ func readMessage(r io.Reader) (message, error) {
 	}
 	var m message
 	if err := json.Unmarshal(body, &m); err != nil {
-		return message{}, fmt.Errorf("%w: %v", errBadFrame, err)
+		return message{}, fmt.Errorf("%w: %w", errBadFrame, err)
 	}
 	return m, nil
 }
