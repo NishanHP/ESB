@@ -138,8 +138,8 @@ jobs:
           fail-on-severity: high
 
   # The one check to require in the branch rules, so they don't change when jobs are added
-  ci-passed:
-    name: CI passed
+  all-checks:
+    name: All checks
     if: always()
     needs: [esb, gateway, mocks, smoke, dependencies]
     runs-on: ubuntu-24.04
