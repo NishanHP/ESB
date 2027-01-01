@@ -58,7 +58,9 @@ dependencies {
 	implementation("io.grpc:grpc-services:1.58.0")
 	implementation("io.grpc:grpc-stub:1.58.0")
 	implementation("io.grpc:grpc-protobuf:1.58.0")
+	implementation("io.grpc:grpc-netty-shaded:1.58.0")
 	implementation("com.google.protobuf:protobuf-java:3.24.4")
+	compileOnly("org.apache.tomcat:annotations-api:6.0.53") // javax.annotation.Generated, used by the generated gRPC code
 
 	implementation("org.springframework.boot:spring-boot-starter-data-jpa")
 	runtimeOnly("org.postgresql:postgresql")
@@ -74,6 +76,15 @@ dependencies {
 	testImplementation("org.springframework.security:spring-security-test")
 	testRuntimeOnly("com.h2database:h2")
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+// The contract is shared with the Go gateway
+sourceSets {
+	main {
+		proto {
+			srcDir("../proto")
+		}
+	}
 }
 
 // Configure protobuf plugin

@@ -1,99 +1,72 @@
+// The WMS gateway translates between the ESB (gRPC) and the WMS (length-prefixed JSON over TCP).
 package main
 
 import (
 	"context"
-	"encoding/json"
-	"encoding/xml"
-	"fmt"
 	"log"
 	"net"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
-	pb "transformation/proto"
+	"wms-gateway/wmspb"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
-type server struct {
-	pb.UnimplementedTransformationServiceServer
-}
-
-func (s *server) Convert(ctx context.Context, in *pb.TransformRequest) (*pb.TransformResponse, error) {
-	log.Printf("Received: %v", in)
-
-	switch in.GetConversionType() {
-	case pb.ConversionType_XML_TO_JSON:
-		var xmlData map[string]interface{}
-		if err := xml.Unmarshal(in.GetData(), &xmlData); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal XML: %v", err)
-		}
-		jsonBytes, err := json.Marshal(xmlData)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal JSON: %v", err)
-		}
-		log.Printf("Converted XML to JSON: %s", string(jsonBytes))
-		return &pb.TransformResponse{
-			Payload: &pb.TransformResponse_JsonResult{
-				JsonResult: string(jsonBytes),
-			},
-		}, nil
-
-	case pb.ConversionType_JSON_TO_XML:
-		var data map[string]interface{}
-		err := json.Unmarshal([]byte(in.GetJsonPayload()), &data)
-		if err != nil {
-			return nil, fmt.Errorf("failed to unmarshal JSON: %v", err)
-		}
-		xmlBytes, err := xml.Marshal(data)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal XML: %v", err)
-		}
-		log.Printf("Converted JSON to XML: %s", string(xmlBytes))
-		return &pb.TransformResponse{
-			Payload: &pb.TransformResponse_XmlResult{
-				XmlResult: string(xmlBytes),
-			},
-		}, nil
-
-	case pb.ConversionType_BYTES_TO_JSON:
-		jsonString := string(in.GetBytePayload())
-		log.Printf("Converted BYTES to JSON: %s", jsonString)
-		return &pb.TransformResponse{
-			Payload: &pb.TransformResponse_JsonResult{
-				JsonResult: jsonString,
-			},
-		}, nil
-
-	case pb.ConversionType_JSON_TO_BYTES:
-		byteData := []byte(in.GetJsonPayload())
-		log.Printf("Converted JSON to BYTES: %s", string(byteData))
-		return &pb.TransformResponse{
-			Payload: &pb.TransformResponse_ByteResult{
-				ByteResult: byteData,
-			},
-		}, nil
-
-	default:
-		return nil, fmt.Errorf("unsupported conversion type: %v", in.GetConversionType())
-	}
-}
-
 func main() {
-	// Use port 9090
-	lis, err := net.Listen("tcp", ":9090")
+	grpcAddr := env("GRPC_ADDR", ":9090")     // the ESB calls this
+	eventsAddr := env("EVENTS_ADDR", ":7001") // the WMS connects to this
+	wmsAddr := env("WMS_ADDR", "localhost:7000")
+	esbAddr := env("ESB_ADDR", "localhost:9091")
+
+	// gRPC waits up to 2 minutes between reconnects by default, which is too long after an ESB restart
+	retry := backoff.DefaultConfig
+	retry.MaxDelay = 5 * time.Second
+	esbConn, err := grpc.NewClient(esbAddr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithConnectParams(grpc.ConnectParams{Backoff: retry, MinConnectTimeout: 5 * time.Second}))
 	if err != nil {
-		log.Fatalf("failed to listen: %v", err)
+		log.Fatalf("invalid ESB address: %v", err)
 	}
-	defer lis.Close()
+	defer esbConn.Close()
 
-	s := grpc.NewServer()
-	defer s.Stop()
-
-	pb.RegisterTransformationServiceServer(s, &server{})
-	log.Printf("Server is running on port 9090")
-
-	// Start listening for incoming requests
-	if err := s.Serve(lis); err != nil {
-		log.Fatalf("failed to serve: %v", err)
+	eventsListener, err := net.Listen("tcp", eventsAddr)
+	if err != nil {
+		log.Fatalf("can't listen for WMS events: %v", err)
 	}
-	log.Println("Server stopped")
+	events := &eventServer{esb: wmspb.NewWarehouseEventsClient(esbConn), timeout: 10 * time.Second}
+	go events.serve(eventsListener)
+
+	grpcListener, err := net.Listen("tcp", grpcAddr)
+	if err != nil {
+		log.Fatalf("can't listen for the ESB: %v", err)
+	}
+	server := grpc.NewServer()
+	// Shorter than the ESB's own 5-second limit, so the ESB gets the real reason
+	wmspb.RegisterWmsGatewayServer(server, &gateway{wmsAddr: wmsAddr, timeout: 4 * time.Second})
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		log.Print("shutting down")
+		eventsListener.Close()
+		server.GracefulStop()
+	}()
+
+	log.Printf("gRPC on %s, WMS events on %s, WMS at %s, ESB at %s", grpcAddr, eventsAddr, wmsAddr, esbAddr)
+	if err := server.Serve(grpcListener); err != nil {
+		log.Fatalf("gRPC server failed: %v", err)
+	}
+}
+
+func env(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
 }

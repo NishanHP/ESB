@@ -50,9 +50,27 @@ services:
       context: ./externals
       args:
         SERVICE: WMS
+    environment:
+      GATEWAY_EVENTS_ADDR: wms-gateway:7001
     ports:
       - "127.0.0.1:8002:8000"
     healthcheck: *mock-healthcheck
+
+  # Translates between the ESB (gRPC) and the WMS (length-prefixed JSON over TCP)
+  wms-gateway:
+    build: ./goServer
+    environment:
+      WMS_ADDR: wms:7000
+      ESB_ADDR: host.docker.internal:9091 # the ESB runs outside Docker
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "9090"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   ros:
     build:

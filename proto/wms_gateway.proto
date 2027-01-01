@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+// The contract between the ESB and the WMS gateway.
+// After changing it, regenerate the Go code (see README). Gradle regenerates the Java code.
+package swiftlogistics.wms.v1;
+
+option go_package = "wms-gateway/wmspb";
+option java_package = "com.swiftlogic.esb.grpc";
+option java_multiple_files = true;
+
+// Served by the gateway, called by the ESB.
+// Errors: UNAVAILABLE or DEADLINE_EXCEEDED if the WMS can't be reached, FAILED_PRECONDITION if it
+// refuses, NOT_FOUND if it doesn't know the order, INTERNAL for anything else.
+service WmsGateway {
+  rpc AddPackages(AddPackagesRequest) returns (AddPackagesResponse);
+  rpc CancelOrder(CancelOrderRequest) returns (CancelOrderResponse);
+}
+
+// Served by the ESB, called by the gateway.
+service WarehouseEvents {
+  // Returns only once the event is stored, so the WMS can safely forget it.
+  rpc OrderReady(OrderReadyRequest) returns (OrderReadyResponse);
+}
+
+message AddPackagesRequest {
+  string order_id = 1;
+  string customer_id = 2;
+  repeated PackageItem packages = 3;
+}
+
+message PackageItem {
+  string package_id = 1;
+  optional double weight = 2;
+  optional string dimensions = 3;
+}
+
+message AddPackagesResponse {}
+
+message CancelOrderRequest {
+  string order_id = 1;
+}
+
+message CancelOrderResponse {}
+
+message OrderReadyRequest {
+  string order_id = 1;
+}
+
+message OrderReadyResponse {}

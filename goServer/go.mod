@@ -1,4 +1,4 @@
-module transformation
+module wms-gateway
 
 go 1.24.5
 
