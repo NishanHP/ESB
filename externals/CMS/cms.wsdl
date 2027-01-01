@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
+                  xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+                  xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                  xmlns:cms="http://swiftlogistics.com/cms/v1"
+                  name="CmsService"
+                  targetNamespace="http://swiftlogistics.com/cms/v1">
+    <wsdl:types>
+        <xs:schema>
+            <xs:import namespace="http://swiftlogistics.com/cms/v1" schemaLocation="cms.xsd"/>
+        </xs:schema>
+    </wsdl:types>
+
+    <wsdl:message name="CreateOrderRequest">
+        <wsdl:part name="body" element="cms:CreateOrderRequest"/>
+    </wsdl:message>
+    <wsdl:message name="CreateOrderResponse">
+        <wsdl:part name="body" element="cms:CreateOrderResponse"/>
+    </wsdl:message>
+    <wsdl:message name="CancelOrderRequest">
+        <wsdl:part name="body" element="cms:CancelOrderRequest"/>
+    </wsdl:message>
+    <wsdl:message name="CancelOrderResponse">
+        <wsdl:part name="body" element="cms:CancelOrderResponse"/>
+    </wsdl:message>
+    <wsdl:message name="GetOrderRequest">
+        <wsdl:part name="body" element="cms:GetOrderRequest"/>
+    </wsdl:message>
+    <wsdl:message name="GetOrderResponse">
+        <wsdl:part name="body" element="cms:GetOrderResponse"/>
+    </wsdl:message>
+    <wsdl:message name="CmsFault">
+        <wsdl:part name="fault" element="cms:CmsFault"/>
+    </wsdl:message>
+
+    <wsdl:portType name="CmsPort">
+        <wsdl:operation name="CreateOrder">
+            <wsdl:input message="cms:CreateOrderRequest"/>
+            <wsdl:output message="cms:CreateOrderResponse"/>
+            <wsdl:fault name="CmsFault" message="cms:CmsFault"/>
+        </wsdl:operation>
+        <wsdl:operation name="CancelOrder">
+            <wsdl:input message="cms:CancelOrderRequest"/>
+            <wsdl:output message="cms:CancelOrderResponse"/>
+            <wsdl:fault name="CmsFault" message="cms:CmsFault"/>
+        </wsdl:operation>
+        <wsdl:operation name="GetOrder">
+            <wsdl:input message="cms:GetOrderRequest"/>
+            <wsdl:output message="cms:GetOrderResponse"/>
+            <wsdl:fault name="CmsFault" message="cms:CmsFault"/>
+        </wsdl:operation>
+    </wsdl:portType>
+
+    <wsdl:binding name="CmsSoap11" type="cms:CmsPort">
+        <soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+        <wsdl:operation name="CreateOrder">
+            <soap:operation soapAction=""/>
+            <wsdl:input>
+                <soap:body use="literal"/>
+            </wsdl:input>
+            <wsdl:output>
+                <soap:body use="literal"/>
+            </wsdl:output>
+            <wsdl:fault name="CmsFault">
+                <soap:fault name="CmsFault" use="literal"/>
+            </wsdl:fault>
+        </wsdl:operation>
+        <wsdl:operation name="CancelOrder">
+            <soap:operation soapAction=""/>
+            <wsdl:input>
+                <soap:body use="literal"/>
+            </wsdl:input>
+            <wsdl:output>
+                <soap:body use="literal"/>
+            </wsdl:output>
+            <wsdl:fault name="CmsFault">
+                <soap:fault name="CmsFault" use="literal"/>
+            </wsdl:fault>
+        </wsdl:operation>
+        <wsdl:operation name="GetOrder">
+            <soap:operation soapAction=""/>
+            <wsdl:input>
+                <soap:body use="literal"/>
+            </wsdl:input>
+            <wsdl:output>
+                <soap:body use="literal"/>
+            </wsdl:output>
+            <wsdl:fault name="CmsFault">
+                <soap:fault name="CmsFault" use="literal"/>
+            </wsdl:fault>
+        </wsdl:operation>
+    </wsdl:binding>
+
+    <wsdl:service name="CmsService">
+        <wsdl:port name="CmsSoap11" binding="cms:CmsSoap11">
+            <soap:address location="http://localhost:8000/ws"/>
+        </wsdl:port>
+    </wsdl:service>
+</wsdl:definitions>

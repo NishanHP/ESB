@@ -32,12 +32,11 @@ public class SagaOrchestrator {
 
     /** Returns the order's existing saga, or starts one. */
     @Transactional
-    public SagaState getOrStartSaga(String orderId, String deliveryAddress) {
+    public SagaState getOrStartSaga(String orderId) {
         return sagaStateRepository.findByOrderId(orderId).orElseGet(() -> {
             SagaState saga = SagaState.builder()
                     .sagaId(UUID.randomUUID().toString())
                     .orderId(orderId)
-                    .deliveryAddress(deliveryAddress)
                     .status(SagaStatus.STARTED)
                     .currentStep(SagaStep.STARTED)
                     .startedAt(LocalDateTime.now())
@@ -49,12 +48,11 @@ public class SagaOrchestrator {
 
     /** Reopens a rolled-back saga, so a replayed order runs again from the first step. */
     @Transactional
-    public SagaState restartSaga(String orderId, String deliveryAddress) {
+    public SagaState restartSaga(String orderId) {
         SagaState saga = getSagaByOrderId(orderId);
         if (!saga.isRolledBack()) {
             throw new IllegalStateException("Saga for order " + orderId + " is not rolled back: " + saga.getStatus());
         }
-        saga.setDeliveryAddress(deliveryAddress);
         saga.setStatus(SagaStatus.STARTED);
         saga.setFailedAt(null);
         saga.setFailedStep(null);
@@ -108,16 +106,16 @@ public class SagaOrchestrator {
         return true;
     }
 
-    /** Puts a packed order on hold because ROS can't route it. It is never cancelled. */
+    /** Puts a packed order on hold because it can't be routed. It is never cancelled. */
     @Transactional
-    public void holdRouting(String orderId, String errorMessage) {
+    public void holdRouting(String orderId, String failedStep, String errorMessage) {
         SagaState saga = sagaStateRepository.findByOrderId(orderId).orElse(null);
         if (saga == null || !saga.hasCompleted(SagaStep.ORDER_READY) || saga.getStatus() == SagaStatus.COMPLETED) {
             log.warn("[ SO ] Order {} is not waiting for a route, so it was not put on hold", orderId);
             return;
         }
         saga.setStatus(SagaStatus.ROS_ON_HOLD);
-        saga.setFailedStep("ROS");
+        saga.setFailedStep(failedStep);
         saga.setErrorMessage(truncate(errorMessage));
         sagaStateRepository.save(saga);
         log.error("[ SO ] Order {} is packed but can't be routed. Someone needs to look at it", orderId);

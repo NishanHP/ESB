@@ -28,10 +28,6 @@ public class SagaState {
     @Column(name = "order_id", nullable = false, unique = true)
     private String orderId;
 
-    // Kept because the warehouse only reports the orderId when an order is ready
-    @Column(name = "delivery_address", columnDefinition = "text")
-    private String deliveryAddress;
-
     @Enumerated(EnumType.STRING)
     @Column(name = "status")
     private SagaStatus status;

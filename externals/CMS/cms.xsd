@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The CMS contract. The ESB generates its Java classes from this file. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns="http://swiftlogistics.com/cms/v1"
+           targetNamespace="http://swiftlogistics.com/cms/v1"
+           elementFormDefault="qualified">
+
+    <!-- Creating the same order again is allowed. A cancelled order becomes active again. -->
+    <xs:element name="CreateOrderRequest">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="orderId" type="Text"/>
+                <xs:element name="customerId" type="Text"/>
+                <xs:element name="customerName" type="xs:string" minOccurs="0"/>
+                <xs:element name="customerPhone" type="xs:string" minOccurs="0"/>
+                <xs:element name="deliveryAddress" type="Text"/>
+                <xs:element name="orderedAt" type="xs:dateTime"/>
+                <xs:element name="item" type="CmsOrderItem" maxOccurs="unbounded"/>
+                <xs:element name="totalAmount" type="Amount"/>
+                <xs:element name="currency" type="Currency"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="CreateOrderResponse" type="OrderStatusResponse"/>
+
+    <!-- The order is kept and marked as cancelled. Cancelling it again is allowed. -->
+    <xs:element name="CancelOrderRequest" type="OrderIdRequest"/>
+    <xs:element name="CancelOrderResponse" type="OrderStatusResponse"/>
+
+    <xs:element name="GetOrderRequest" type="OrderIdRequest"/>
+    <xs:element name="GetOrderResponse">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="orderId" type="Text"/>
+                <xs:element name="customerId" type="Text"/>
+                <xs:element name="deliveryAddress" type="Text"/>
+                <xs:element name="status" type="CmsOrderStatus"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <!-- The detail of a SOAP fault -->
+    <xs:element name="CmsFault">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="code" type="CmsFaultCode"/>
+                <xs:element name="message" type="xs:string"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:complexType name="CmsOrderItem">
+        <xs:sequence>
+            <xs:element name="itemId" type="Text"/>
+            <xs:element name="name" type="Text"/>
+            <xs:element name="quantity" type="Quantity"/>
+            <xs:element name="unitPrice" type="Amount"/>
+        </xs:sequence>
+    </xs:complexType>
+
+    <xs:complexType name="OrderIdRequest">
+        <xs:sequence>
+            <xs:element name="orderId" type="Text"/>
+        </xs:sequence>
+    </xs:complexType>
+
+    <xs:complexType name="OrderStatusResponse">
+        <xs:sequence>
+            <xs:element name="orderId" type="Text"/>
+            <xs:element name="status" type="CmsOrderStatus"/>
+        </xs:sequence>
+    </xs:complexType>
+
+    <xs:simpleType name="Text">
+        <xs:restriction base="xs:string">
+            <xs:minLength value="1"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="Quantity">
+        <xs:restriction base="xs:int">
+            <xs:minInclusive value="1"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="Amount">
+        <xs:restriction base="xs:decimal">
+            <xs:minInclusive value="0"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <!-- An ISO 4217 code, such as LKR -->
+    <xs:simpleType name="Currency">
+        <xs:restriction base="xs:string">
+            <xs:pattern value="[A-Z]{3}"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="CmsOrderStatus">
+        <xs:restriction base="xs:string">
+            <xs:enumeration value="ACTIVE"/>
+            <xs:enumeration value="CANCELLED"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="CmsFaultCode">
+        <xs:restriction base="xs:string">
+            <xs:enumeration value="ORDER_NOT_FOUND"/>
+            <xs:enumeration value="INVALID_REQUEST"/>
+        </xs:restriction>
+    </xs:simpleType>
+</xs:schema>
