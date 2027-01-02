@@ -81,6 +81,56 @@ jobs:
           git add --intent-to-add wmspb
           git diff --exit-code -- wmspb
 
+  order-api:
+    name: Order API (lint and test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: orderApi
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: orderApi/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
+
+  customer-web:
+    name: Customer website (lint, test and build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: customerWeb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: customerWeb/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
   mocks:
     name: Mock services (lint)
     runs-on: ubuntu-24.04
@@ -96,7 +146,7 @@ jobs:
 
   smoke:
     name: Smoke test (whole system)
-    needs: [esb, gateway]
+    needs: [esb, gateway, order-api, customer-web]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -141,7 +191,7 @@ jobs:
   all-checks:
     name: All checks
     if: always()
-    needs: [esb, gateway, mocks, smoke, dependencies]
+    needs: [esb, gateway, order-api, customer-web, mocks, smoke, dependencies]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

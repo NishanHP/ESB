@@ -40,6 +40,14 @@ wait_for() {
   exit 1
 }
 
+echo "--- The CMS refuses requests without a token"
+status="$(curl --silent --output /dev/null --write-out '%{http_code}' --request POST http://localhost:8000/ws)"
+if [[ "$status" != 401 ]]; then
+  echo "FAILED: the CMS answered $status, expected 401" >&2
+  exit 1
+fi
+echo "ok: 401 without a token"
+
 echo "--- An order is placed, packed and routed to the customer's new address"
 order="SMOKE-$run-1"
 send_order "$order"
@@ -54,6 +62,15 @@ if [[ "$delivery" != *'"2 New St"'* || "$delivery" != *'"Kamal"'* || "$delivery"
   exit 1
 fi
 echo "ok: ROS has the recipient, the new address and the packed weight"
+
+echo "--- The ESB refuses a payment message with a wrong signature"
+status="$(curl --silent --output /dev/null --write-out '%{http_code}' http://localhost:8080/webhooks/payments \
+  --header "x-payment-signature: t=$(date +%s),v1=$(printf '0%.0s' {1..64})" --data '{}')"
+if [[ "$status" != 401 ]]; then
+  echo "FAILED: the ESB answered $status, expected 401" >&2
+  exit 1
+fi
+echo "ok: 401 for a forged payment"
 
 echo "--- A packed order survives a ROS outage"
 order="SMOKE-$run-2"
@@ -75,12 +92,96 @@ trap 'docker compose start wms' EXIT
 docker compose stop wms
 send_order "$order"
 wait_for "$order" WMS_COMPENSATION_FAILED 60
-if ! curl --fail --silent --show-error "http://localhost:8000/orders/$order" | grep --quiet '"cancelReason":"ORDER_FAILED"'; then
+cms_order="$(curl --fail --silent --show-error "http://localhost:8000/orders/$order")"
+if [[ "$cms_order" != *'"cancelReason":"ORDER_FAILED"'* ]]; then
   echo "FAILED: the CMS did not cancel $order with a reason" >&2
   exit 1
 fi
 echo "ok: the CMS shows why $order was cancelled"
 docker compose start wms
 trap - EXIT
+
+echo "--- A customer orders, pays and follows the status"
+web="http://localhost:5173" # the website passes /api on to the Order API
+login() { # <user>
+  curl --fail --silent --show-error http://localhost:8180/realms/swiftlogistics/protocol/openid-connect/token \
+    --data grant_type=password --data client_id=test-cli --data "username=$1" --data "password=$1-local" |
+    sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p'
+}
+kamal="$(login kamal)"
+nimal="$(login nimal)"
+
+# api_order <token> <order>: prints the HTTP status and the order
+api_order() {
+  curl --silent --write-out '\n%{http_code}' --header "Authorization: Bearer $1" "$web/api/orders/$2"
+}
+
+wait_for_customer_status() { # <order> <status> <seconds>
+  local answer="" end=$((SECONDS + $3))
+  while ((SECONDS < end)); do
+    answer="$(api_order "$kamal" "$1")"
+    if [[ "$answer" == *'"status":"'"$2"'","statusSince"'* ]]; then
+      echo "ok: the customer sees $1 as $2"
+      return
+    fi
+    sleep 1
+  done
+  echo "FAILED: the customer does not see $1 as $2: $answer" >&2
+  exit 1
+}
+
+create_order() { # prints the order's ID
+  curl --fail --silent --show-error "$web/api/orders" \
+    --header "Authorization: Bearer $kamal" --header "Content-Type: application/json" \
+    --data '{"recipient":{"name":"Kamal","phone":"0770000000"},"deliveryAddress":{"street":"1 Main St","city":"Matara"},"items":[{"itemId":"LAPTOP-1","quantity":1}]}' |
+    sed -n 's/.*"orderId":"\([^"]*\)".*/\1/p'
+}
+
+do_to_order() { # <pay or cancel> <order>: prints the HTTP status
+  curl --silent --output /dev/null --write-out '%{http_code}' --request POST "$web/api/orders/$2/$1" \
+    --header "Authorization: Bearer $kamal"
+}
+
+expect_answer() { # <status> <expected> <what was tried>
+  if [[ "$1" != "$2" ]]; then
+    echo "FAILED: $3 was answered with $1, expected $2" >&2
+    exit 1
+  fi
+  echo "ok: $3 was answered with $2"
+}
+
+order="$(create_order)"
+wait_for_customer_status "$order" AWAITING_PAYMENT 5
+sleep 7 # longer than the Order API waits between sends
+if [[ -n "$(status_of "$order")" ]]; then
+  echo "FAILED: $order reached the ESB before it was paid" >&2
+  exit 1
+fi
+echo "ok: the order waits for its payment"
+expect_answer "$(do_to_order pay "$order")" 202 "paying"
+wait_for_customer_status "$order" PLACED 30
+mark_packed "$order"
+wait_for_customer_status "$order" DELIVERY_PLANNED 30
+
+if [[ "$(api_order "$nimal" "$order")" != *404 ]]; then
+  echo "FAILED: another customer can see $order" >&2
+  exit 1
+fi
+echo "ok: another customer can't see it"
+expect_answer "$(do_to_order cancel "$order")" 409 "cancelling a packed order"
+
+echo "--- A customer cancels an order before it is packed"
+order="$(create_order)"
+expect_answer "$(do_to_order pay "$order")" 202 "paying"
+wait_for_customer_status "$order" PLACED 30
+expect_answer "$(do_to_order cancel "$order")" 202 "cancelling"
+wait_for_customer_status "$order" CANCELLED 30
+wait_for "$order" CMS_COMPENSATED 10
+cms_order="$(curl --fail --silent --show-error "http://localhost:8000/orders/$order")"
+if [[ "$cms_order" != *'"cancelReason":"CUSTOMER_REQUEST"'* ]]; then
+  echo "FAILED: the CMS does not show that the customer cancelled $order" >&2
+  exit 1
+fi
+echo "ok: the CMS shows that the customer cancelled it"
 
 echo "Smoke test passed"

@@ -23,7 +23,7 @@ updates:
       minor-and-patch:
         update-types: [minor, patch]
   - package-ecosystem: docker
-    directories: [/goServer, /externals]
+    directories: [/goServer, /externals, /orderApi, /customerWeb]
     schedule:
       interval: weekly
     groups:
@@ -44,7 +44,7 @@ updates:
       minor-and-patch:
         update-types: [minor, patch]
   - package-ecosystem: npm
-    directory: /test
+    directories: [/orderApi, /customerWeb, /test]
     schedule:
       interval: weekly
     groups:

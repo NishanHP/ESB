@@ -23,10 +23,23 @@ services:
       timeout: 5s
       retries: 10
 
-  # The image's default settings run one broker, advertised as localhost:9092.
+  # One broker. Programs on this PC use localhost:9092, and containers use kafka:19092.
   # Messages are lost on "docker compose down", but kept on "stop".
   kafka:
     image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: HOST://:9092,CONTAINERS://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: HOST://localhost:9092,CONTAINERS://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:PLAINTEXT,CONTAINERS:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: CONTAINERS
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
     ports:
       - "127.0.0.1:9092:9092"
     healthcheck:
@@ -36,11 +49,39 @@ services:
       retries: 10
       start_period: 15s
 
+  # Logs in people and services. Admin console: http://localhost:8180 (admin / admin).
+  # Changes made there, and customers who signed up, are lost when the container is recreated.
+  # Keep lasting changes in the realm file.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HEALTH_ENABLED: "true"
+      # Tokens name the same issuer, whether they were requested from the host or from a container
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    volumes:
+      - ./keycloak/swiftlogistics-realm.json:/opt/keycloak/data/import/swiftlogistics-realm.json:ro
+      - ./keycloak/themes/swifttrack:/opt/keycloak/themes/swifttrack:ro
+    ports:
+      - "127.0.0.1:8180:8080"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
   cms:
     build:
       context: ./externals
       args:
         SERVICE: CMS
+    environment:
+      OIDC_ISSUER: http://localhost:8180/realms/swiftlogistics
+      OIDC_JWKS_URL: http://keycloak:8080/realms/swiftlogistics/protocol/openid-connect/certs
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck: *mock-healthcheck
@@ -81,5 +122,60 @@ services:
       - "127.0.0.1:8003:8000"
     healthcheck: *mock-healthcheck
 
+  # The Order API's own database. It never reads the ESB's.
+  orders-postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: orders
+    ports:
+      - "127.0.0.1:5345:5432"
+    volumes:
+      - orders-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orders -d orders"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # What the customer's website or app talks to
+  order-api:
+    build: ./orderApi
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://orders:orders@orders-postgres:5432/orders
+      KAFKA_BROKERS: kafka:19092
+      # The built-in payment simulator reports to the ESB, which runs outside Docker
+      PAYMENT_WEBHOOK_URL: http://host.docker.internal:8080/webhooks/payments
+      OIDC_ISSUER: http://localhost:8180/realms/swiftlogistics
+      OIDC_JWKS_URL: http://keycloak:8080/realms/swiftlogistics/protocol/openid-connect/certs
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      orders-postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3001:3001"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3001/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # The customer's website: http://localhost:5173
+  customer-web:
+    build: ./customerWeb
+    ports:
+      - "127.0.0.1:5173:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   esb-postgres:
+  orders-postgres:
