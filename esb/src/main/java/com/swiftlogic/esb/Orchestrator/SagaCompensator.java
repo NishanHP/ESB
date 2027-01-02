@@ -16,7 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Undoes an order that couldn't be placed by cancelling its steps in reverse order.
+ * Undoes an order that couldn't be placed, or that the customer cancelled, by cancelling its steps in reverse order.
  * ROS is not here on purpose: once an order is packed, it only goes forward.
  */
 @Component
@@ -48,7 +48,9 @@ public class SagaCompensator {
                 && !cancel("WMS", orderId, () -> wmsAdaptorClient.cancelOrder(orderId))) {
             failures.add(SagaStatus.WMS_COMPENSATION_FAILED);
         }
-        if (!cancel("CMS", orderId, () -> cmsAdaptorClient.cancelOrder(orderId, CmsCancelReason.ORDER_FAILED))) {
+        CmsCancelReason reason = saga.wasCancelledByCustomer()
+                ? CmsCancelReason.CUSTOMER_REQUEST : CmsCancelReason.ORDER_FAILED;
+        if (!cancel("CMS", orderId, () -> cmsAdaptorClient.cancelOrder(orderId, reason))) {
             failures.add(SagaStatus.CMS_COMPENSATION_FAILED);
         }
 

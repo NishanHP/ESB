@@ -69,6 +69,10 @@ public class SagaState {
     @Column(name = "compensation_locked_until")
     private LocalDateTime compensationLockedUntil;
 
+    // Such an order is never placed again. Nullable, so the column can be added to a table that has rows.
+    @Column(name = "cancelled_by_customer")
+    private Boolean cancelledByCustomer;
+
     // Stops two ESB instances from overwriting each other's updates
     @Version
     @Column(name = "version")
@@ -80,6 +84,10 @@ public class SagaState {
 
     public boolean hasFailed() {
         return failedAt != null;
+    }
+
+    public boolean wasCancelledByCustomer() {
+        return Boolean.TRUE.equals(cancelledByCustomer);
     }
 
     /** True once every step is undone. CMS is always the last one. */

@@ -1,0 +1,6 @@
+[
+  { "itemId": "LAPTOP-1", "name": "Laptop", "unitPrice": 250000, "weightKg": 1.8, "dimensions": "36x25x2" },
+  { "itemId": "PHONE-1", "name": "Phone", "unitPrice": 120000, "weightKg": 0.2, "dimensions": "15x7x1" },
+  { "itemId": "MOUSE-1", "name": "Wireless mouse", "unitPrice": 4500, "weightKg": 0.1, "dimensions": "11x6x4" },
+  { "itemId": "CABLE-1", "name": "USB-C cable", "unitPrice": 1500, "weightKg": 0.05, "dimensions": "15x10x2" }
+]

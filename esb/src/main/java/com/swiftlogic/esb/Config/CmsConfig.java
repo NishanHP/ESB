@@ -1,5 +1,6 @@
 package com.swiftlogic.esb.Config;
 
+import com.swiftlogic.esb.Adaptor.ServiceTokenProvider;
 import com.swiftlogic.esb.cms.ObjectFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -8,6 +9,8 @@ import org.springframework.oxm.jaxb.Jaxb2Marshaller;
 import org.springframework.ws.client.core.WebServiceTemplate;
 import org.springframework.ws.transport.http.HttpUrlConnectionMessageSender;
 
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.time.Duration;
 
 @Configuration
@@ -23,8 +26,15 @@ public class CmsConfig {
     }
 
     @Bean
-    public WebServiceTemplate cmsTemplate(Jaxb2Marshaller cmsMarshaller, @Value("${adaptors.cms.url}") String url) {
-        HttpUrlConnectionMessageSender sender = new HttpUrlConnectionMessageSender();
+    public WebServiceTemplate cmsTemplate(Jaxb2Marshaller cmsMarshaller, ServiceTokenProvider tokens,
+                                          @Value("${adaptors.cms.url}") String url) {
+        HttpUrlConnectionMessageSender sender = new HttpUrlConnectionMessageSender() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection) throws IOException {
+                super.prepareConnection(connection);
+                connection.setRequestProperty("Authorization", "Bearer " + tokens.getToken());
+            }
+        };
         sender.setConnectionTimeout(TIMEOUT);
         sender.setReadTimeout(TIMEOUT);
 

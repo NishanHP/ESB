@@ -38,6 +38,9 @@ dependencyManagement {
 val xjc: Configuration by configurations.creating
 
 dependencies {
+	// Service login at Keycloak - version managed by BOM
+	implementation("org.springframework.boot:spring-boot-starter-oauth2-client")
+
 	// SOAP client for the CMS - versions managed by BOM
 	implementation("org.springframework.boot:spring-boot-starter-web-services")
 	runtimeOnly("org.glassfish.jaxb:jaxb-runtime")

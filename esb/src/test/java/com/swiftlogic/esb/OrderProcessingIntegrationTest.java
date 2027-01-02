@@ -1,5 +1,6 @@
 package com.swiftlogic.esb;
 
+import com.jayway.jsonpath.JsonPath;
 import com.swiftlogic.esb.Adaptor.CmsAdaptorClient;
 import com.swiftlogic.esb.Adaptor.RosAdaptorClient;
 import com.swiftlogic.esb.Adaptor.WmsAdaptorClient;
@@ -7,8 +8,10 @@ import com.swiftlogic.esb.Adaptor.WarehouseEventsServer;
 import com.swiftlogic.esb.Exceptions.IntegrationException;
 import com.swiftlogic.esb.Exceptions.NonRetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.ServiceOutageException;
+import com.swiftlogic.esb.Interface.OutboxRepository;
 import com.swiftlogic.esb.Interface.SagaStateRepository;
 import com.swiftlogic.esb.Models.Address;
+import com.swiftlogic.esb.Models.CancelOrderRequest;
 import com.swiftlogic.esb.Models.DeliveryDetails;
 import com.swiftlogic.esb.Models.IntegrationMessage;
 import com.swiftlogic.esb.Models.Order;
@@ -51,7 +54,9 @@ import org.springframework.test.context.ActiveProfiles;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -62,9 +67,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -83,6 +90,7 @@ class OrderProcessingIntegrationTest {
 
     @Autowired private KafkaTemplate<String, Object> kafkaTemplate;
     @Autowired private SagaStateRepository sagas;
+    @Autowired private OutboxRepository outbox;
     @Autowired private SagaCompensator compensator;
     @Autowired private WarehouseEventsServer warehouseEvents;
     @Autowired private EmbeddedKafkaBroker broker;
@@ -140,6 +148,28 @@ class OrderProcessingIntegrationTest {
         } finally {
             channel.shutdownNow();
         }
+    }
+
+    @Test
+    void customersAreToldAboutEachChange() {
+        String delivered = place();
+        ready(delivered);
+        assertThat(awaitStatusEvents(delivered, 3)).containsExactly("PLACED", "PACKED", "DELIVERY_PLANNED");
+
+        failRos(422, 1);
+        String held = place();
+        ready(held);
+        assertThat(awaitStatusEvents(held, 3)).containsExactly("PLACED", "PACKED", "ON_HOLD");
+
+        doThrow(wmsRejected()).when(wms).addOrder(any());
+        String cancelled = newOrderId();
+        send(cancelled, "1 Main St");
+        assertThat(awaitStatusEvents(cancelled, 1)).containsExactly("CANCELLED");
+
+        String rejected = newOrderId();
+        send(rejected, null);
+        assertThat(awaitStatusEvents(rejected, 1)).containsExactly("REJECTED");
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(outbox.count()).isZero());
     }
 
     @Test
@@ -388,6 +418,76 @@ class OrderProcessingIntegrationTest {
     }
 
     @Test
+    void customerCanCancelAnOrderThatIsNotPacked() {
+        String orderId = place();
+        cancel(orderId);
+
+        awaitStatus(orderId, SagaStatus.CMS_COMPENSATED);
+        verify(cms).cancelOrder(orderId, CmsCancelReason.CUSTOMER_REQUEST);
+        assertThat(awaitStatusEvents(orderId, 2)).containsExactly("PLACED", "CANCELLED");
+
+        // Neither a repeat nor a replay of the order changes that
+        cancel(orderId);
+        send(orderId, "1 Main St");
+        place();
+        verify(cms, times(2)).createOrder(any()); // this order and the last one
+        assertRolledBack(orderId);
+    }
+
+    @Test
+    void warehouseDecidesWhetherAnOrderIsAlreadyPacked() {
+        doThrow(wmsRejected()).when(wms).cancelOrder(any());
+        String orderId = place();
+        cancel(orderId);
+        verify(wms, timeout(TIMEOUT.toMillis())).cancelOrder(orderId);
+
+        ready(orderId); // the message was still on its way
+        awaitStatus(orderId, SagaStatus.COMPLETED);
+        assertThat(awaitStatusEvents(orderId, 3)).containsExactly("PLACED", "PACKED", "DELIVERY_PLANNED");
+
+        cancel(orderId);
+        awaitCancellationsHandled();
+        assertThat(saga(orderId).getStatus()).isEqualTo(SagaStatus.COMPLETED);
+        verify(wms, times(1)).cancelOrder(orderId);
+        verify(cms, never()).cancelOrder(eq(orderId), any());
+    }
+
+    @Test
+    void cancellationThatOvertakesItsOrderStopsIt() {
+        String orderId = newOrderId();
+        cancel(orderId);
+        awaitStatus(orderId, SagaStatus.CMS_COMPENSATED);
+
+        send(orderId, "1 Main St");
+        place(); // messages are handled in order, so the cancelled one is done too
+        verify(cms, times(1)).createOrder(any());
+        assertThat(awaitStatusEvents(orderId, 1)).containsExactly("CANCELLED");
+    }
+
+    @Test
+    void cancellationWaitsUntilTheOrderIsPlaced() {
+        doThrow(wmsDown()).doThrow(wmsDown()).doNothing().when(wms).addOrder(any());
+        String orderId = newOrderId();
+        send(orderId, "1 Main St");
+        awaitStatus(orderId, SagaStatus.CMS_ORDER_CREATED);
+        cancel(orderId);
+
+        awaitStatus(orderId, SagaStatus.CMS_COMPENSATED);
+        assertThat(awaitStatusEvents(orderId, 2)).containsExactly("PLACED", "CANCELLED");
+    }
+
+    @Test
+    void cancellationSurvivesAnOutage() {
+        // Five attempts, one more than an ordinary failure gets
+        doThrow(wmsDown(), wmsDown(), wmsDown(), wmsDown()).doNothing().when(wms).cancelOrder(any());
+        String orderId = place();
+        cancel(orderId);
+
+        awaitStatus(orderId, SagaStatus.CMS_COMPENSATED);
+        verify(cms).cancelOrder(orderId, CmsCancelReason.CUSTOMER_REQUEST);
+    }
+
+    @Test
     void invalidOrderIsDeadLetteredBeforeAnyCall() {
         String orderId = newOrderId();
         send(orderId, null);
@@ -447,6 +547,20 @@ class OrderProcessingIntegrationTest {
                 .build());
     }
 
+    private void cancel(String orderId) {
+        kafkaTemplate.send("order-cancellations", orderId, IntegrationMessage.<CancelOrderRequest>builder()
+                .correlationId(orderId)
+                .payload(new CancelOrderRequest(orderId))
+                .build());
+    }
+
+    /** Cancellations are handled in order, so once this one is done, the earlier ones are too. */
+    private void awaitCancellationsHandled() {
+        String marker = newOrderId();
+        cancel(marker);
+        awaitStatus(marker, SagaStatus.CMS_COMPENSATED);
+    }
+
     private void assertNothingCancelled() {
         verify(cms, never()).cancelOrder(any(), any());
         verify(wms, never()).cancelOrder(any());
@@ -503,6 +617,27 @@ class OrderProcessingIntegrationTest {
                     StreamSupport.stream(consumer.poll(Duration.ofMillis(500)).spliterator(), false)
                             .anyMatch(record -> record.value().contains(text)));
         }
+    }
+
+    /** Reads the order-status topic until the order has this many events. */
+    private List<String> awaitStatusEvents(String orderId, int count) {
+        var props = KafkaTestUtils.consumerProps(UUID.randomUUID().toString(), "false", broker);
+        props.put("auto.offset.reset", "earliest");
+        List<String> statuses = new ArrayList<>();
+        try (var consumer = new DefaultKafkaConsumerFactory<String, String>(
+                props, new StringDeserializer(), new StringDeserializer()).createConsumer()) {
+            consumer.subscribe(List.of("order-status"));
+            await().atMost(TIMEOUT).until(() -> {
+                consumer.poll(Duration.ofMillis(500)).forEach(record -> {
+                    if (orderId.equals(record.key())) {
+                        statuses.add(JsonPath.read(record.value(), "$.payload.status"));
+                        Instant.parse(JsonPath.read(record.value(), "$.payload.occurredAt")); // other languages can read it
+                    }
+                });
+                return statuses.size() >= count;
+            });
+        }
+        return statuses;
     }
 
     private static String newOrderId() {
