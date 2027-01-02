@@ -47,6 +47,7 @@ public class CmsAdaptorClient {
     private static final DatatypeFactory DATES = DatatypeFactory.newDefaultInstance();
 
     private final WebServiceTemplate cmsTemplate;
+    private final ServiceTokenProvider tokens;
 
     public void createOrder(Order order) {
         CreateOrderRequest request = new CreateOrderRequest();
@@ -116,7 +117,10 @@ public class CmsAdaptorClient {
     }
 
     private IntegrationException toIntegrationException(Exception e) {
-        // No connection, a timeout, or an HTTP error that isn't a SOAP fault
+        if (e instanceof WebServiceTransportException) {
+            // An HTTP error that isn't a SOAP fault. CMS may have refused the token, so the retry gets a new one.
+            tokens.forgetToken();
+        }
         if (e instanceof WebServiceIOException || e instanceof WebServiceTransportException) {
             return new ServiceOutageException("CMS", "CMS is unavailable: " + e.getMessage(), e);
         }

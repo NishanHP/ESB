@@ -3,3 +3,6 @@ line-length = 120
 
 [lint]
 select = ["E", "F", "I", "B"] # style errors, mistakes, import order, likely bugs
+
+[lint.isort]
+known-first-party = ["auth"] # a file next to main.py

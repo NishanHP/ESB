@@ -1,6 +1,7 @@
 """A mock CMS.
 
 Other systems talk to it over SOAP 1.1 at /ws only. The contract is cms.wsdl and cms.xsd.
+Each request needs a Keycloak token with the order-manager role. Reading the WSDL doesn't.
 The other HTTP endpoints stand in for customer service staff at a screen.
 """
 import logging
@@ -10,10 +11,12 @@ from xml.etree import ElementTree as ET
 import xmlschema
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+
+from auth import require_role
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("cms")
@@ -131,7 +134,7 @@ def handle(content):
         return soap_fault(e)
 
 
-@app.post("/ws")
+@app.post("/ws", dependencies=[Depends(require_role("order-manager"))])
 async def soap_endpoint(request: Request):
     return await run_in_threadpool(handle, await request.body())
 

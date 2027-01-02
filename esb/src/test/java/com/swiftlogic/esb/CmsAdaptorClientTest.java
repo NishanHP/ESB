@@ -1,6 +1,7 @@
 package com.swiftlogic.esb;
 
 import com.swiftlogic.esb.Adaptor.CmsAdaptorClient;
+import com.swiftlogic.esb.Adaptor.ServiceTokenProvider;
 import com.swiftlogic.esb.Config.CmsConfig;
 import com.swiftlogic.esb.Exceptions.NonRetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.RetryableIntegrationException;
@@ -30,6 +31,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 import static org.springframework.ws.test.client.RequestMatchers.anything;
 import static org.springframework.ws.test.client.RequestMatchers.validPayload;
 import static org.springframework.ws.test.client.RequestMatchers.xpath;
@@ -49,12 +51,13 @@ class CmsAdaptorClientTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        ServiceTokenProvider tokens = mock(ServiceTokenProvider.class);
         CmsConfig config = new CmsConfig();
         var marshaller = config.cmsMarshaller();
         marshaller.afterPropertiesSet();
-        WebServiceTemplate template = config.cmsTemplate(marshaller, "http://cms/ws");
+        WebServiceTemplate template = config.cmsTemplate(marshaller, tokens, "http://cms/ws");
         server = MockWebServiceServer.createServer(template);
-        cms = new CmsAdaptorClient(template);
+        cms = new CmsAdaptorClient(template, tokens);
     }
 
     @Test

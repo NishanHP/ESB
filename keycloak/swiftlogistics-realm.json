@@ -1,0 +1,155 @@
+{
+  "realm": "swiftlogistics",
+  "enabled": true,
+  "displayName": "SwiftTrack",
+  "displayNameHtml": "<div class=\"kc-logo-text\"><span>SwiftTrack</span></div>",
+  "loginTheme": "swifttrack",
+  "registrationAllowed": true,
+  "registrationEmailAsUsername": true,
+  "bruteForceProtected": true,
+  "passwordPolicy": "length(8)",
+  "accessTokenLifespan": 300,
+  "roles": {
+    "realm": [
+      {
+        "name": "default-roles-swiftlogistics",
+        "description": "What everyone who signs up gets",
+        "composite": true,
+        "composites": {
+          "client": {
+            "order-api": [
+              "customer"
+            ]
+          }
+        }
+      }
+    ],
+    "client": {
+      "cms": [
+        {
+          "name": "order-manager",
+          "description": "Create, read and cancel orders over SOAP"
+        }
+      ],
+      "order-api": [
+        {
+          "name": "customer",
+          "description": "Place orders and see your own"
+        }
+      ]
+    }
+  },
+  "defaultRole": {
+    "name": "default-roles-swiftlogistics"
+  },
+  "clients": [
+    {
+      "clientId": "cms",
+      "name": "CMS",
+      "description": "Receives tokens, never requests them",
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false
+    },
+    {
+      "clientId": "esb",
+      "name": "ESB",
+      "description": "Logs in as itself. The secret is for local development only",
+      "publicClient": false,
+      "secret": "esb-local-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true
+    },
+    {
+      "clientId": "order-api",
+      "name": "Order API",
+      "description": "Receives tokens, never requests them",
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false
+    },
+    {
+      "clientId": "customer-web",
+      "name": "Customer website",
+      "description": "Runs in the browser, so it has no secret. PKCE protects the login instead",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://localhost:5173/*"
+      ],
+      "webOrigins": [
+        "http://localhost:5173"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173/*"
+      }
+    },
+    {
+      "clientId": "test-cli",
+      "name": "Test scripts",
+      "description": "Password login for scripts. Local development only",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-esb",
+      "enabled": true,
+      "serviceAccountClientId": "esb",
+      "clientRoles": {
+        "cms": [
+          "order-manager"
+        ]
+      }
+    },
+    {
+      "id": "3f0c9a52-6f0e-4b8e-9d51-0a6c1f2b7a01",
+      "username": "kamal",
+      "enabled": true,
+      "email": "kamal@example.com",
+      "emailVerified": true,
+      "firstName": "Kamal",
+      "lastName": "Perera",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "kamal-local",
+          "temporary": false
+        }
+      ],
+      "clientRoles": {
+        "order-api": [
+          "customer"
+        ]
+      }
+    },
+    {
+      "id": "3f0c9a52-6f0e-4b8e-9d51-0a6c1f2b7a02",
+      "username": "nimal",
+      "enabled": true,
+      "email": "nimal@example.com",
+      "emailVerified": true,
+      "firstName": "Nimal",
+      "lastName": "Silva",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "nimal-local",
+          "temporary": false
+        }
+      ],
+      "clientRoles": {
+        "order-api": [
+          "customer"
+        ]
+      }
+    }
+  ]
+}
