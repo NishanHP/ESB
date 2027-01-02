@@ -4,7 +4,7 @@ plugins {
 	java
 	id("org.springframework.boot") version "3.3.5"
 	id("io.spring.dependency-management") version "1.1.7"
-	id("com.google.protobuf") version "0.9.4"
+	id("com.google.protobuf") version "0.10.1"
 }
 
 group = "com.swiftlogic"
@@ -64,10 +64,10 @@ dependencies {
 	implementation("org.springframework.cloud:spring-cloud-starter-openfeign")
 
 	// gRPC and Protobuf with explicit versions (not managed by Spring BOMs)
-	implementation("io.grpc:grpc-services:1.58.0")
-	implementation("io.grpc:grpc-stub:1.58.0")
-	implementation("io.grpc:grpc-protobuf:1.58.0")
-	implementation("io.grpc:grpc-netty-shaded:1.58.0")
+	implementation("io.grpc:grpc-services:1.86.0")
+	implementation("io.grpc:grpc-stub:1.86.0")
+	implementation("io.grpc:grpc-protobuf:1.86.0")
+	implementation("io.grpc:grpc-netty-shaded:1.86.0")
 	implementation("com.google.protobuf:protobuf-java:3.24.4")
 	compileOnly("org.apache.tomcat:annotations-api:6.0.53") // javax.annotation.Generated, used by the generated gRPC code
 
@@ -75,8 +75,8 @@ dependencies {
 	runtimeOnly("org.postgresql:postgresql")
 
 	// Lombok with explicit version
-	compileOnly("org.projectlombok:lombok:1.18.30")
-	annotationProcessor("org.projectlombok:lombok:1.18.30")
+	compileOnly("org.projectlombok:lombok:1.18.48")
+	annotationProcessor("org.projectlombok:lombok:1.18.48")
 
 	// Test dependencies - versions managed by BOM
 	testImplementation("org.springframework.boot:spring-boot-starter-test")
@@ -121,7 +121,7 @@ protobuf {
 	}
 	plugins {
 		id("grpc") {
-			artifact = "io.grpc:protoc-gen-grpc-java:1.58.0"
+			artifact = "io.grpc:protoc-gen-grpc-java:1.86.0"
 		}
 	}
 	generateProtoTasks {
