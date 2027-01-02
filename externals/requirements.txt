@@ -1,4 +1,4 @@
 defusedxml==0.7.1
 fastapi==0.170.8
-uvicorn==0.55.0
+uvicorn==0.58.0
 xmlschema==4.3.2
