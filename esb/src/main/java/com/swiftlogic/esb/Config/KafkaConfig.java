@@ -6,7 +6,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.swiftlogic.esb.Exceptions.IntegrationException;
 import com.swiftlogic.esb.Exceptions.NonRetryableIntegrationException;
+import com.swiftlogic.esb.Exceptions.OrderInProgressException;
 import com.swiftlogic.esb.Exceptions.ServiceOutageException;
+import com.swiftlogic.esb.Models.CancelOrderRequest;
 import com.swiftlogic.esb.Models.IntegrationMessage;
 import com.swiftlogic.esb.Models.Order;
 import com.swiftlogic.esb.Models.OrderReadyEvent;
@@ -14,6 +16,7 @@ import com.swiftlogic.esb.Orchestrator.FailedOrderRecoverer;
 import com.swiftlogic.esb.Orchestrator.HeldOrderRecoverer;
 import com.swiftlogic.esb.Orchestrator.SagaCompensator;
 import com.swiftlogic.esb.Orchestrator.SagaOrchestrator;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.producer.ProducerConfig;
@@ -48,6 +51,7 @@ import java.util.Map;
 
 @Configuration
 @EnableKafka
+@Slf4j
 public class KafkaConfig {
 
     @Value("${spring.kafka.bootstrap-servers}")
@@ -58,6 +62,15 @@ public class KafkaConfig {
 
     @Value("${esb.kafka.topics.order-ready}")
     private String orderReadyTopic;
+
+    @Value("${esb.kafka.topics.order-status}")
+    private String orderStatusTopic;
+
+    @Value("${esb.kafka.topics.order-cancellations}")
+    private String cancellationsTopic;
+
+    @Value("${esb.kafka.topics.payment-events}")
+    private String paymentEventsTopic;
 
     @Value("${esb.kafka.dead-letter-suffix}")
     private String deadLetterSuffix;
@@ -89,6 +102,26 @@ public class KafkaConfig {
     @Bean
     public NewTopic orderReadyDeadLetterTopic() {
         return TopicBuilder.name(orderReadyTopic + deadLetterSuffix).partitions(1).replicas(1).build();
+    }
+
+    @Bean
+    public NewTopic orderStatusTopic() {
+        return TopicBuilder.name(orderStatusTopic).partitions(1).replicas(1).build();
+    }
+
+    @Bean
+    public NewTopic cancellationsTopic() {
+        return TopicBuilder.name(cancellationsTopic).partitions(1).replicas(1).build();
+    }
+
+    @Bean
+    public NewTopic cancellationsDeadLetterTopic() {
+        return TopicBuilder.name(cancellationsTopic + deadLetterSuffix).partitions(1).replicas(1).build();
+    }
+
+    @Bean
+    public NewTopic paymentEventsTopic() {
+        return TopicBuilder.name(paymentEventsTopic).partitions(1).replicas(1).build();
     }
 
     //producer config
@@ -134,13 +167,31 @@ public class KafkaConfig {
     public DefaultErrorHandler orderReadyErrorHandler(KafkaTemplate<String, Object> kafkaTemplate,
                                                       SagaOrchestrator sagaOrchestrator) {
         BackOff fewRetries = fewRetries();
-        ExponentialBackOff untilOutageEnds = new ExponentialBackOff(1000, 2);
-        untilOutageEnds.setMaxInterval(60_000); // well below Kafka's 5-minute limit between polls
-
+        BackOff untilOutageEnds = endlessRetries();
         DefaultErrorHandler errorHandler = new DefaultErrorHandler(
                 new HeldOrderRecoverer(sagaOrchestrator, deadLetterPublisher(kafkaTemplate)), fewRetries);
         errorHandler.setBackOffFunction((record, exception) ->
                 IntegrationException.unwrap(exception) instanceof ServiceOutageException ? untilOutageEnds : fewRetries);
+        errorHandler.addNotRetryableExceptions(NonRetryableIntegrationException.class);
+        return errorHandler;
+    }
+
+    /** Cancellations: retried for as long as WMS is down or the order is still being placed, so none is lost. */
+    @Bean
+    public DefaultErrorHandler cancellationErrorHandler(KafkaTemplate<String, Object> kafkaTemplate) {
+        BackOff fewRetries = fewRetries();
+        BackOff endlessRetries = endlessRetries();
+        DeadLetterPublishingRecoverer deadLetters = deadLetterPublisher(kafkaTemplate);
+
+        DefaultErrorHandler errorHandler = new DefaultErrorHandler((record, exception) -> {
+            log.error("Giving up on cancellation {}. Someone needs to look at it", record.key(), exception);
+            deadLetters.accept(record, exception);
+        }, fewRetries);
+        errorHandler.setBackOffFunction((record, exception) -> {
+            Throwable cause = IntegrationException.unwrap(exception);
+            return cause instanceof ServiceOutageException || cause instanceof OrderInProgressException
+                    ? endlessRetries : fewRetries;
+        });
         errorHandler.addNotRetryableExceptions(NonRetryableIntegrationException.class);
         return errorHandler;
     }
@@ -154,6 +205,12 @@ public class KafkaConfig {
     @Bean
     public ConcurrentKafkaListenerContainerFactory<String, IntegrationMessage<OrderReadyEvent>> orderReadyListenerContainerFactory(
             ObjectMapper objectMapper, @Qualifier("orderReadyErrorHandler") DefaultErrorHandler errorHandler) {
+        return listenerFactory(new TypeReference<>() {}, objectMapper, errorHandler);
+    }
+
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<String, IntegrationMessage<CancelOrderRequest>> cancellationListenerContainerFactory(
+            ObjectMapper objectMapper, @Qualifier("cancellationErrorHandler") DefaultErrorHandler errorHandler) {
         return listenerFactory(new TypeReference<>() {}, objectMapper, errorHandler);
     }
 
@@ -180,6 +237,13 @@ public class KafkaConfig {
         // A partition of -1 lets Kafka choose one
         return new DeadLetterPublishingRecoverer(kafkaTemplate,
                 (record, exception) -> new TopicPartition(record.topic() + deadLetterSuffix, -1));
+    }
+
+    // Waits longer each time, up to a minute. That is well below Kafka's 5-minute limit between polls.
+    private static BackOff endlessRetries() {
+        ExponentialBackOff backOff = new ExponentialBackOff(1000, 2);
+        backOff.setMaxInterval(60_000);
+        return backOff;
     }
 
     // Tries again after 1, 2 and 4 seconds

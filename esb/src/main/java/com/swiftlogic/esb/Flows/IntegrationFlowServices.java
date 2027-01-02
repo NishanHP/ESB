@@ -6,9 +6,11 @@ import com.swiftlogic.esb.Adaptor.WmsAdaptorClient;
 import com.swiftlogic.esb.Exceptions.IntegrationException;
 import com.swiftlogic.esb.Exceptions.InvalidOrderException;
 import com.swiftlogic.esb.Exceptions.NonRetryableIntegrationException;
+import com.swiftlogic.esb.Exceptions.OrderInProgressException;
 import com.swiftlogic.esb.Exceptions.RetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.ServiceOutageException;
 import com.swiftlogic.esb.Models.Address;
+import com.swiftlogic.esb.Models.CancelOrderRequest;
 import com.swiftlogic.esb.Models.DeliveryDetails;
 import com.swiftlogic.esb.Models.IntegrationMessage;
 import com.swiftlogic.esb.Models.Order;
@@ -51,6 +53,10 @@ public class IntegrationFlowServices {
         Order order = message.getPayload();
         validate(order);
 
+        if (sagaOrchestrator.findSaga(order.getOrderId()).filter(SagaState::wasCancelledByCustomer).isPresent()) {
+            log.info("Skipping order {}: the customer cancelled it", order.getOrderId());
+            return;
+        }
         SagaState saga = openSaga(order);
         if (saga.hasCompleted(SagaStep.WMS_ADD_PACKAGE)) {
             log.info("Skipping duplicate order {}: already placed (saga {})", order.getOrderId(), saga.getSagaId());
@@ -63,6 +69,42 @@ public class IntegrationFlowServices {
         runStep(saga, SagaStep.WMS_ADD_PACKAGE, () -> wmsAdaptorClient.addOrder(order));
 
         log.info("Order {} placed, waiting for the warehouse (saga {})", order.getOrderId(), saga.getSagaId());
+    }
+
+    /**
+     * Cancels an order for the customer, unless it is packed. The warehouse decides that, because the message that
+     * an order is packed can still be on its way here. Once the warehouse has cancelled it, there is no way back.
+     */
+    public void processCancellation(IntegrationMessage<CancelOrderRequest> message) {
+        CancelOrderRequest request = message.getPayload();
+        if (request == null || isBlank(request.orderId())) {
+            throw new InvalidOrderException("Cancellation has no orderId");
+        }
+        String orderId = request.orderId();
+        SagaState saga = sagaOrchestrator.findSaga(orderId).orElse(null);
+
+        if (saga != null && !saga.hasFailed()) {
+            if (!saga.hasCompleted(SagaStep.WMS_ADD_PACKAGE)) {
+                throw new OrderInProgressException(orderId);
+            }
+            if (saga.hasCompleted(SagaStep.ORDER_READY) || !warehouseCancels(orderId)) {
+                log.info("Order {} can't be cancelled any more, so it goes on", orderId);
+                return;
+            }
+        }
+        if (sagaOrchestrator.cancelForCustomer(orderId)) {
+            sagaCompensator.compensate(orderId); // the retry job finishes this if CMS is down
+        }
+    }
+
+    private boolean warehouseCancels(String orderId) {
+        try {
+            wmsAdaptorClient.cancelOrder(orderId);
+            return true;
+        } catch (NonRetryableIntegrationException e) {
+            log.info("The warehouse refused to cancel order {}: {}", orderId, e.getMessage());
+            return false;
+        }
     }
 
     /**

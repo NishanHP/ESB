@@ -1,6 +1,7 @@
 package com.swiftlogic.esb.Orchestrator;
 
 import com.swiftlogic.esb.Flows.IntegrationFlowServices;
+import com.swiftlogic.esb.Models.CancelOrderRequest;
 import com.swiftlogic.esb.Models.IntegrationMessage;
 import com.swiftlogic.esb.Models.Order;
 import com.swiftlogic.esb.Models.OrderReadyEvent;
@@ -25,6 +26,14 @@ public class MessageOrchestrator {
     public void processNewOrder(IntegrationMessage<Order> message) {
         log.info("Received new order message from Kafka: {}", message.getCorrelationId());
         integrationFlowServices.processNewOrder(message);
+    }
+
+    /** Listens for orders that customers want to cancel. */
+    @KafkaListener(topics = "${esb.kafka.topics.order-cancellations}", groupId = "order-cancellations-group",
+            containerFactory = "cancellationListenerContainerFactory")
+    public void processCancellation(IntegrationMessage<CancelOrderRequest> message) {
+        log.info("Received cancellation from Kafka: {}", message.getCorrelationId());
+        integrationFlowServices.processCancellation(message);
     }
 
     /** Listens for orders the warehouse has packed. */

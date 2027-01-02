@@ -1,6 +1,10 @@
 package com.swiftlogic.esb.Orchestrator;
 
+import com.swiftlogic.esb.Exceptions.OrderInProgressException;
+import com.swiftlogic.esb.Interface.OutboxRepository;
 import com.swiftlogic.esb.Interface.SagaStateRepository;
+import com.swiftlogic.esb.Models.CustomerOrderStatus;
+import com.swiftlogic.esb.Models.OutboxEntry;
 import com.swiftlogic.esb.Models.SagaState;
 import com.swiftlogic.esb.Models.SagaStatus;
 import com.swiftlogic.esb.Models.SagaStep;
@@ -10,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,10 +30,11 @@ public class SagaOrchestrator {
     private static final int MAX_ERROR_LENGTH = 1000;
     private static final Duration FIRST_RETRY_DELAY = Duration.ofMinutes(1);
     private static final Duration MAX_RETRY_DELAY = Duration.ofHours(1);
-    // Must be longer than two cancel calls can take: 2 x (5s connect + 5s read)
+    // Must be longer than a login and two cancel calls can take: 3 x (5s connect + 5s read)
     private static final Duration COMPENSATION_LOCK = Duration.ofMinutes(1);
 
     private final SagaStateRepository sagaStateRepository;
+    private final OutboxRepository outbox;
 
     /** Returns the order's existing saga, or starts one. */
     @Transactional
@@ -74,6 +80,12 @@ public class SagaOrchestrator {
             saga.setCompletedAt(LocalDateTime.now());
         }
         sagaStateRepository.save(saga);
+        switch (step) {
+            case WMS_ADD_PACKAGE -> announce(saga.getOrderId(), CustomerOrderStatus.PLACED);
+            case ORDER_READY -> announce(saga.getOrderId(), CustomerOrderStatus.PACKED);
+            case COMPLETED -> announce(saga.getOrderId(), CustomerOrderStatus.DELIVERY_PLANNED);
+            default -> { } // not interesting for a customer
+        }
         log.info("[ SO ] Saga {} completed step {}", sagaId, step);
     }
 
@@ -86,6 +98,7 @@ public class SagaOrchestrator {
         SagaState saga = sagaStateRepository.findByOrderId(orderId).orElse(null);
         if (saga == null) {
             log.warn("[ SO ] Order {} failed at {} before a saga was started", orderId, failedStep);
+            announce(orderId, CustomerOrderStatus.REJECTED);
             return false;
         }
         // Such as a broken duplicate of an order the warehouse is already handling
@@ -94,6 +107,9 @@ public class SagaOrchestrator {
             return false;
         }
 
+        if (!saga.hasFailed()) {
+            announce(orderId, CustomerOrderStatus.CANCELLED);
+        }
         saga.setStatus(SagaStatus.FAILED);
         saga.setFailedAt(LocalDateTime.now());
         saga.setFailedStep(failedStep);
@@ -106,6 +122,39 @@ public class SagaOrchestrator {
         return true;
     }
 
+    /**
+     * Records that the customer cancelled an order. The caller must have made sure that it isn't packed.
+     * An order that hasn't arrived yet is remembered as cancelled, so it isn't placed when it does.
+     * @return true if the order now needs compensation
+     */
+    @Transactional
+    public boolean cancelForCustomer(String orderId) {
+        SagaState existing = sagaStateRepository.findByOrderId(orderId).orElse(null);
+        if (existing != null && !existing.hasFailed() && !existing.hasCompleted(SagaStep.WMS_ADD_PACKAGE)) {
+            throw new OrderInProgressException(orderId); // the order arrived a moment ago
+        }
+        SagaState saga = existing != null ? existing : getOrStartSaga(orderId);
+        saga.setCancelledByCustomer(true);
+        if (saga.hasFailed()) {
+            sagaStateRepository.save(saga); // already being rolled back, and now it can't be replayed either
+            return false;
+        }
+
+        saga.setFailedAt(LocalDateTime.now());
+        saga.setErrorMessage("Cancelled by the customer");
+        if (existing == null) {
+            saga.setStatus(SagaStatus.CMS_COMPENSATED); // there is nothing to undo
+        } else {
+            saga.setStatus(SagaStatus.FAILED);
+            saga.setCompensationAttempts(0);
+            saga.setNextCompensationAt(LocalDateTime.now().plus(FIRST_RETRY_DELAY)); // as in failSaga
+        }
+        sagaStateRepository.save(saga);
+        announce(orderId, CustomerOrderStatus.CANCELLED);
+        log.info("[ SO ] Order {} was cancelled by the customer", orderId);
+        return existing != null;
+    }
+
     /** Puts a packed order on hold because it can't be routed. It is never cancelled. */
     @Transactional
     public void holdRouting(String orderId, String failedStep, String errorMessage) {
@@ -113,6 +162,9 @@ public class SagaOrchestrator {
         if (saga == null || !saga.hasCompleted(SagaStep.ORDER_READY) || saga.getStatus() == SagaStatus.COMPLETED) {
             log.warn("[ SO ] Order {} is not waiting for a route, so it was not put on hold", orderId);
             return;
+        }
+        if (saga.getStatus() != SagaStatus.ROS_ON_HOLD) {
+            announce(orderId, CustomerOrderStatus.ON_HOLD);
         }
         saga.setStatus(SagaStatus.ROS_ON_HOLD);
         saga.setFailedStep(failedStep);
@@ -187,6 +239,16 @@ public class SagaOrchestrator {
         saga.setCompensationAttempts(null);
         saga.setNextCompensationAt(null);
         saga.setCompensationLockedUntil(null);
+    }
+
+    // Saved in the same transaction as the saga. OrderStatusPublisher sends it.
+    private void announce(String orderId, CustomerOrderStatus status) {
+        outbox.save(OutboxEntry.builder()
+                .eventId(UUID.randomUUID().toString())
+                .orderId(orderId)
+                .status(status.name())
+                .occurredAt(Instant.now())
+                .build());
     }
 
     private SagaState getSaga(String sagaId) {
