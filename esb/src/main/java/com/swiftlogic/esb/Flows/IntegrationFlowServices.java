@@ -8,11 +8,13 @@ import com.swiftlogic.esb.Exceptions.InvalidOrderException;
 import com.swiftlogic.esb.Exceptions.NonRetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.RetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.ServiceOutageException;
+import com.swiftlogic.esb.Models.Address;
+import com.swiftlogic.esb.Models.DeliveryDetails;
 import com.swiftlogic.esb.Models.IntegrationMessage;
 import com.swiftlogic.esb.Models.Order;
+import com.swiftlogic.esb.Models.OrderItem;
 import com.swiftlogic.esb.Models.OrderReadyEvent;
-import com.swiftlogic.esb.Models.OrderStatus;
-import com.swiftlogic.esb.Models.Package;
+import com.swiftlogic.esb.Models.Recipient;
 import com.swiftlogic.esb.Models.RosRequest;
 import com.swiftlogic.esb.Models.SagaState;
 import com.swiftlogic.esb.Models.SagaStatus;
@@ -25,6 +27,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.integration.annotation.ServiceActivator;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 
 @Service
@@ -56,15 +59,8 @@ public class IntegrationFlowServices {
 
         applyDefaults(order);
 
-        runStep(saga, SagaStep.CMS_ORDER_CREATED, "CMS", () -> {
-            order.setStatus(OrderStatus.PROCESSING);
-            cmsAdaptorClient.createOrder(order);
-        });
-
-        runStep(saga, SagaStep.WMS_ADD_PACKAGE, "WMS", () -> {
-            order.setStatus(OrderStatus.IN_WAREHOUSE);
-            wmsAdaptorClient.addPackages(order);
-        });
+        runStep(saga, SagaStep.CMS_ORDER_CREATED, () -> cmsAdaptorClient.createOrder(order));
+        runStep(saga, SagaStep.WMS_ADD_PACKAGE, () -> wmsAdaptorClient.addOrder(order));
 
         log.info("Order {} placed, waiting for the warehouse (saga {})", order.getOrderId(), saga.getSagaId());
     }
@@ -97,20 +93,32 @@ public class IntegrationFlowServices {
         if (!saga.hasCompleted(SagaStep.ORDER_READY)) {
             sagaOrchestrator.recordStepCompleted(saga.getSagaId(), SagaStep.ORDER_READY);
         }
-        runStep(saga, SagaStep.ROS_ADD_DELIVERY_POINTS, "ROS", () ->
-                rosAdaptorClient.addDeliveryPoints(RosRequest.builder()
-                        .orderId(orderId)
-                        .address(saga.getDeliveryAddress())
-                        .build()));
+        runStep(saga, SagaStep.ROS_ADD_DELIVERY_POINTS, () -> addDeliveryPoints(event));
 
         sagaOrchestrator.recordStepCompleted(saga.getSagaId(), SagaStep.COMPLETED);
         log.info("Order {} completed (saga {})", orderId, saga.getSagaId());
     }
 
+    private void addDeliveryPoints(OrderReadyEvent event) {
+        // The customer may have changed the address while the order was being packed
+        DeliveryDetails delivery = cmsAdaptorClient.getDeliveryDetails(event.getOrderId());
+        RosRequest request = RosRequest.builder()
+                .orderId(event.getOrderId())
+                .recipient(delivery.recipient())
+                .address(delivery.address())
+                .packages(event.getPackages())
+                .build();
+        try {
+            rosAdaptorClient.addDeliveryPoints(request);
+        } catch (FeignException e) {
+            throw toIntegrationException("ROS", e);
+        }
+    }
+
     // A replayed order must be fully undone before it runs again
     private SagaState openSaga(Order order) {
         String orderId = order.getOrderId();
-        SagaState saga = sagaOrchestrator.getOrStartSaga(orderId, order.getCustomerAddress());
+        SagaState saga = sagaOrchestrator.getOrStartSaga(orderId);
         if (!saga.hasFailed()) {
             return saga;
         }
@@ -118,23 +126,19 @@ public class IntegrationFlowServices {
             throw new RetryableIntegrationException("COMPENSATION",
                     "Order " + orderId + " can't restart until its earlier attempt is cancelled", null);
         }
-        return sagaOrchestrator.restartSaga(orderId, order.getCustomerAddress());
+        return sagaOrchestrator.restartSaga(orderId);
     }
 
     /**
      * Runs one step unless an earlier attempt already finished it.
      * A crash between the call and the save repeats the call, so external systems must accept repeats.
      */
-    private void runStep(SagaState saga, SagaStep step, String system, Runnable call) {
+    private void runStep(SagaState saga, SagaStep step, Runnable call) {
         if (saga.hasCompleted(step)) {
             log.info("Skipping step {} for order {}: already done", step, saga.getOrderId());
             return;
         }
-        try {
-            call.run();
-        } catch (FeignException e) {
-            throw toIntegrationException(system, e);
-        }
+        call.run();
         sagaOrchestrator.recordStepCompleted(saga.getSagaId(), step);
     }
 
@@ -159,15 +163,29 @@ public class IntegrationFlowServices {
         if (isBlank(order.getOrderId())) {
             throw new InvalidOrderException("Order has no orderId");
         }
-        if (isBlank(order.getCustomerAddress())) {
-            throw new InvalidOrderException("Order " + order.getOrderId() + " has no customerAddress");
+        Recipient recipient = order.getRecipient();
+        if (recipient == null || isBlank(recipient.getName()) || isBlank(recipient.getPhone())) {
+            throw new InvalidOrderException("Order " + order.getOrderId() + " needs a recipient with a name and phone");
         }
-        if (order.getPackages() == null || order.getPackages().isEmpty()) {
-            throw new InvalidOrderException("Order " + order.getOrderId() + " has no packages");
+        Address address = order.getDeliveryAddress();
+        if (address == null || isBlank(address.getStreet()) || isBlank(address.getCity())) {
+            throw new InvalidOrderException("Order " + order.getOrderId()
+                    + " needs a deliveryAddress with a street and city");
         }
-        for (Package pkg : order.getPackages()) {
-            if (pkg == null || isBlank(pkg.getPackageId())) {
-                throw new InvalidOrderException("Order " + order.getOrderId() + " has a package without a packageId");
+        if (isNegativeOrMissing(order.getTotalAmount())) {
+            throw new InvalidOrderException("Order " + order.getOrderId() + " has no valid totalAmount");
+        }
+        if (order.getCurrency() == null || !order.getCurrency().matches("[A-Z]{3}")) {
+            throw new InvalidOrderException("Order " + order.getOrderId() + " needs a currency code such as LKR");
+        }
+        if (order.getItems() == null || order.getItems().isEmpty()) {
+            throw new InvalidOrderException("Order " + order.getOrderId() + " has no items");
+        }
+        for (OrderItem item : order.getItems()) {
+            if (item == null || isBlank(item.getItemId()) || isBlank(item.getName())
+                    || item.getQuantity() < 1 || isNegativeOrMissing(item.getUnitPrice())) {
+                throw new InvalidOrderException("Order " + order.getOrderId()
+                        + " has an item without a valid itemId, name, quantity or unitPrice");
             }
         }
     }
@@ -179,6 +197,10 @@ public class IntegrationFlowServices {
         if (order.getOrderDate() == null) {
             order.setOrderDate(Instant.now());
         }
+    }
+
+    private static boolean isNegativeOrMissing(BigDecimal amount) {
+        return amount == null || amount.signum() < 0;
     }
 
     private static boolean isBlank(String text) {

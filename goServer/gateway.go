@@ -22,21 +22,21 @@ type gateway struct {
 	timeout time.Duration
 }
 
-func (g *gateway) AddPackages(ctx context.Context, in *wmspb.AddPackagesRequest) (*wmspb.AddPackagesResponse, error) {
-	if in.GetOrderId() == "" || len(in.GetPackages()) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "order_id and packages are required")
+func (g *gateway) AddOrder(ctx context.Context, in *wmspb.AddOrderRequest) (*wmspb.AddOrderResponse, error) {
+	if in.GetOrderId() == "" || len(in.GetItems()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "order_id and items are required")
 	}
-	packages := make([]wmsPackage, 0, len(in.GetPackages()))
-	for _, p := range in.GetPackages() {
-		packages = append(packages, wmsPackage{PackageID: p.GetPackageId(), Weight: p.Weight, Dimensions: p.Dimensions})
+	items := make([]wmsItem, 0, len(in.GetItems()))
+	for _, i := range in.GetItems() {
+		items = append(items, wmsItem{ItemID: i.GetItemId(), Name: i.GetName(), Quantity: i.GetQuantity()})
 	}
 	err := g.call(ctx, message{
-		Type: typeAddPackages, OrderID: in.GetOrderId(), CustomerID: in.GetCustomerId(), Packages: packages,
+		Type: typeAddOrder, OrderID: in.GetOrderId(), CustomerID: in.GetCustomerId(), Items: items,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &wmspb.AddPackagesResponse{}, nil
+	return &wmspb.AddOrderResponse{}, nil
 }
 
 func (g *gateway) CancelOrder(ctx context.Context, in *wmspb.CancelOrderRequest) (*wmspb.CancelOrderResponse, error) {

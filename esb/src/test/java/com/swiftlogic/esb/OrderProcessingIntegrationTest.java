@@ -8,16 +8,22 @@ import com.swiftlogic.esb.Exceptions.IntegrationException;
 import com.swiftlogic.esb.Exceptions.NonRetryableIntegrationException;
 import com.swiftlogic.esb.Exceptions.ServiceOutageException;
 import com.swiftlogic.esb.Interface.SagaStateRepository;
+import com.swiftlogic.esb.Models.Address;
+import com.swiftlogic.esb.Models.DeliveryDetails;
 import com.swiftlogic.esb.Models.IntegrationMessage;
 import com.swiftlogic.esb.Models.Order;
+import com.swiftlogic.esb.Models.OrderItem;
 import com.swiftlogic.esb.Models.OrderReadyEvent;
 import com.swiftlogic.esb.Models.Package;
+import com.swiftlogic.esb.Models.Recipient;
 import com.swiftlogic.esb.Models.RosRequest;
 import com.swiftlogic.esb.Models.SagaState;
 import com.swiftlogic.esb.Models.SagaStatus;
 import com.swiftlogic.esb.Models.SagaStep;
 import com.swiftlogic.esb.Orchestrator.SagaCompensator;
+import com.swiftlogic.esb.cms.CmsCancelReason;
 import com.swiftlogic.esb.grpc.OrderReadyRequest;
+import com.swiftlogic.esb.grpc.PackedParcel;
 import com.swiftlogic.esb.grpc.WarehouseEventsGrpc;
 import feign.FeignException;
 import feign.Request;
@@ -26,6 +32,7 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import io.grpc.Status;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -41,6 +48,7 @@ import org.springframework.kafka.test.utils.KafkaTestUtils;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -59,6 +67,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** Sends real Kafka messages through the ESB. Only CMS, WMS and ROS are mocked. */
 @SpringBootTest
@@ -68,6 +77,9 @@ import static org.mockito.Mockito.verify;
 class OrderProcessingIntegrationTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
+    private static final DeliveryDetails DELIVERY = new DeliveryDetails(
+            new Recipient("Kamal", "0770000000"), new Address("1 Main St", "Matara", "81000"));
+    private static final Package PARCEL = new Package("P1", 2.5, "40x30x10");
 
     @Autowired private KafkaTemplate<String, Object> kafkaTemplate;
     @Autowired private SagaStateRepository sagas;
@@ -78,26 +90,36 @@ class OrderProcessingIntegrationTest {
     @MockBean private WmsAdaptorClient wms;
     @MockBean private RosAdaptorClient ros;
 
+    @BeforeEach
+    void cmsKnowsEveryOrder() {
+        when(cms.getDeliveryDetails(any())).thenReturn(DELIVERY);
+    }
+
     @Test
     void newOrderIsPlacedAndThenWaitsForTheWarehouse() {
         String orderId = place();
 
         verify(cms).createOrder(any());
-        verify(wms).addPackages(any());
+        verify(wms).addOrder(any());
         verify(ros, never()).addDeliveryPoints(any());
         assertThat(saga(orderId).getCompletedAt()).isNull();
     }
 
     @Test
-    void readyOrderIsRoutedToItsAddress() {
+    void readyOrderIsRoutedToTheAddressInCms() {
         String orderId = place();
+        DeliveryDetails newDelivery = new DeliveryDetails(
+                new Recipient("Nimal", "0710000000"), new Address("2 New St", "Kandy", null));
+        when(cms.getDeliveryDetails(orderId)).thenReturn(newDelivery);
         ready(orderId);
 
         awaitStatus(orderId, SagaStatus.COMPLETED);
         ArgumentCaptor<RosRequest> request = ArgumentCaptor.forClass(RosRequest.class);
         verify(ros).addDeliveryPoints(request.capture());
         assertThat(request.getValue().getOrderId()).isEqualTo(orderId);
-        assertThat(request.getValue().getAddress()).isEqualTo("1 Main St");
+        assertThat(request.getValue().getAddress()).isEqualTo(newDelivery.address());
+        assertThat(request.getValue().getRecipient()).isEqualTo(newDelivery.recipient());
+        assertThat(request.getValue().getPackages()).containsExactly(PARCEL);
     }
 
     @Test
@@ -108,10 +130,12 @@ class OrderProcessingIntegrationTest {
             var gateway = WarehouseEventsGrpc.newBlockingStub(channel);
             String orderId = place();
 
-            gateway.orderReady(OrderReadyRequest.newBuilder().setOrderId(orderId).build());
+            gateway.orderReady(OrderReadyRequest.newBuilder().setOrderId(orderId)
+                    .addPackages(PackedParcel.newBuilder().setPackageId("P1").setWeightKg(2.5).setDimensions("40x30x10"))
+                    .build());
             awaitStatus(orderId, SagaStatus.COMPLETED);
 
-            assertThatThrownBy(() -> gateway.orderReady(OrderReadyRequest.getDefaultInstance()))
+            assertThatThrownBy(() -> gateway.orderReady(OrderReadyRequest.newBuilder().setOrderId(orderId).build()))
                     .satisfies(e -> assertThat(Status.fromThrowable(e).getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT));
         } finally {
             channel.shutdownNow();
@@ -162,6 +186,33 @@ class OrderProcessingIntegrationTest {
     }
 
     @Test
+    void readyOrderWaitsForCmsToComeBack() {
+        when(cms.getDeliveryDetails(any()))
+                .thenThrow(new ServiceOutageException("CMS", "CMS is unavailable", null))
+                .thenReturn(DELIVERY);
+
+        String orderId = place();
+        ready(orderId);
+
+        awaitStatus(orderId, SagaStatus.COMPLETED);
+        assertNothingCancelled();
+    }
+
+    @Test
+    void readyOrderThatCmsRefusesIsHeld() {
+        when(cms.getDeliveryDetails(any())).thenThrow(cmsRejected());
+
+        String orderId = place();
+        ready(orderId);
+
+        awaitDeadLetter("order-ready.dlt", orderId);
+        assertThat(saga(orderId).getStatus()).isEqualTo(SagaStatus.ROS_ON_HOLD);
+        assertThat(saga(orderId).getFailedStep()).isEqualTo("CMS");
+        verify(ros, never()).addDeliveryPoints(any());
+        assertNothingCancelled();
+    }
+
+    @Test
     void orderThatKeepsBreakingRosDoesNotBlockTheNextOne() {
         failRos(500, 4);
 
@@ -191,7 +242,7 @@ class OrderProcessingIntegrationTest {
         ready(unknown);
         awaitDeadLetter("order-ready.dlt", unknown);
 
-        doThrow(wmsRejected()).when(wms).addPackages(any());
+        doThrow(wmsRejected()).when(wms).addOrder(any());
         String cancelled = newOrderId();
         send(cancelled, "1 Main St");
         awaitDeadLetter(cancelled);
@@ -204,46 +255,46 @@ class OrderProcessingIntegrationTest {
 
     @Test
     void temporaryFailureResumesAtTheFailedStep() {
-        doThrow(wmsDown()).doNothing().when(wms).addPackages(any());
+        doThrow(wmsDown()).doNothing().when(wms).addOrder(any());
 
         String orderId = newOrderId();
         send(orderId, "1 Main St");
 
         awaitStatus(orderId, SagaStatus.WMS_ADD_PACKAGE);
         verify(cms, times(1)).createOrder(any());
-        verify(wms, times(2)).addPackages(any());
+        verify(wms, times(2)).addOrder(any());
     }
 
     @Test
     void permanentFailureIsDeadLetteredWithoutRetry() {
-        doThrow(wmsRejected()).when(wms).addPackages(any());
+        doThrow(wmsRejected()).when(wms).addOrder(any());
 
         String orderId = newOrderId();
         send(orderId, "1 Main St");
 
         awaitDeadLetter(orderId);
         assertThat(saga(orderId).getFailedStep()).isEqualTo("WMS");
-        verify(wms, times(1)).addPackages(any());
+        verify(wms, times(1)).addOrder(any());
         verify(ros, never()).addDeliveryPoints(any());
     }
 
     @Test
     void cmsFailureCancelsOnlyCms() {
-        doThrow(feignError(422)).when(cms).createOrder(any());
+        doThrow(cmsRejected()).when(cms).createOrder(any());
 
         String orderId = newOrderId();
         send(orderId, "1 Main St");
 
         awaitDeadLetter(orderId);
         assertRolledBack(orderId);
-        verify(cms).cancelOrder(orderId);
+        verify(cms).cancelOrder(orderId, CmsCancelReason.ORDER_FAILED);
         verify(wms, never()).cancelOrder(any());
         verify(ros, never()).removeDeliveryPoints(any());
     }
 
     @Test
     void wmsFailureCancelsWmsThenCms() {
-        doThrow(wmsRejected()).when(wms).addPackages(any());
+        doThrow(wmsRejected()).when(wms).addOrder(any());
 
         String orderId = newOrderId();
         send(orderId, "1 Main St");
@@ -252,25 +303,13 @@ class OrderProcessingIntegrationTest {
         assertRolledBack(orderId);
         InOrder inOrder = inOrder(cms, wms);
         inOrder.verify(wms).cancelOrder(orderId);
-        inOrder.verify(cms).cancelOrder(orderId);
+        inOrder.verify(cms).cancelOrder(orderId, CmsCancelReason.ORDER_FAILED);
         verify(ros, never()).removeDeliveryPoints(any());
     }
 
     @Test
-    void cancellingSomethingThatIsNotThereCountsAsUndone() {
-        doThrow(wmsRejected()).when(wms).addPackages(any());
-        doThrow(feignError(404)).when(cms).cancelOrder(any());
-
-        String orderId = newOrderId();
-        send(orderId, "1 Main St");
-
-        awaitDeadLetter(orderId);
-        assertRolledBack(orderId);
-    }
-
-    @Test
     void replayAfterRollbackRunsEveryStepAgain() {
-        doThrow(wmsRejected()).doNothing().when(wms).addPackages(any());
+        doThrow(wmsRejected()).doNothing().when(wms).addOrder(any());
 
         String orderId = newOrderId();
         send(orderId, "1 Main St");
@@ -280,19 +319,19 @@ class OrderProcessingIntegrationTest {
         awaitStatus(orderId, SagaStatus.WMS_ADD_PACKAGE);
         assertThat(saga(orderId).getFailedAt()).isNull();
         verify(cms, times(2)).createOrder(any());
-        verify(wms, times(2)).addPackages(any());
+        verify(wms, times(2)).addOrder(any());
     }
 
     @Test
     void failedCancelDoesNotStopTheOthersAndIsFinishedOnReplay() {
-        doThrow(wmsRejected()).doNothing().when(wms).addPackages(any());
+        doThrow(wmsRejected()).doNothing().when(wms).addOrder(any());
         doThrow(wmsDown()).doNothing().when(wms).cancelOrder(any());
 
         String orderId = newOrderId();
         send(orderId, "1 Main St");
         awaitDeadLetter(orderId);
         assertThat(saga(orderId).getStatus()).isEqualTo(SagaStatus.WMS_COMPENSATION_FAILED);
-        verify(cms, times(1)).cancelOrder(orderId);
+        verify(cms, times(1)).cancelOrder(orderId, CmsCancelReason.ORDER_FAILED);
 
         send(orderId, "1 Main St");
         awaitStatus(orderId, SagaStatus.WMS_ADD_PACKAGE);
@@ -371,7 +410,7 @@ class OrderProcessingIntegrationTest {
 
     /** Sends an order that WMS rejects and whose WMS cancel fails the given number of times. */
     private String failWithBrokenWmsCancel(int failures) {
-        doThrow(wmsRejected()).when(wms).addPackages(any());
+        doThrow(wmsRejected()).when(wms).addOrder(any());
         Stubber cancel = doThrow(wmsDown());
         for (int i = 1; i < failures; i++) {
             cancel = cancel.doThrow(wmsDown());
@@ -404,12 +443,12 @@ class OrderProcessingIntegrationTest {
     private void ready(String orderId) {
         kafkaTemplate.send("order-ready", orderId, IntegrationMessage.<OrderReadyEvent>builder()
                 .correlationId(orderId)
-                .payload(new OrderReadyEvent(orderId))
+                .payload(new OrderReadyEvent(orderId, List.of(PARCEL)))
                 .build());
     }
 
     private void assertNothingCancelled() {
-        verify(cms, never()).cancelOrder(any());
+        verify(cms, never()).cancelOrder(any(), any());
         verify(wms, never()).cancelOrder(any());
         verify(ros, never()).removeDeliveryPoints(any());
     }
@@ -420,11 +459,14 @@ class OrderProcessingIntegrationTest {
         sagas.save(saga);
     }
 
-    private void send(String orderId, String address) {
+    private void send(String orderId, String street) {
         Order order = Order.builder()
                 .orderId(orderId)
-                .customerAddress(address)
-                .packages(List.of(Package.builder().packageId("PKG1").weight(2.5).build()))
+                .recipient(DELIVERY.recipient())
+                .deliveryAddress(street == null ? null : new Address(street, "Matara", "81000"))
+                .items(List.of(new OrderItem("LAPTOP-1", "Laptop", 1, new BigDecimal("250000.00"))))
+                .totalAmount(new BigDecimal("250000.00"))
+                .currency("LKR")
                 .build();
         kafkaTemplate.send("new-order", orderId, IntegrationMessage.<Order>builder()
                 .messageId(UUID.randomUUID().toString())
@@ -465,6 +507,10 @@ class OrderProcessingIntegrationTest {
 
     private static String newOrderId() {
         return "ORD-" + UUID.randomUUID();
+    }
+
+    private static IntegrationException cmsRejected() {
+        return new NonRetryableIntegrationException("CMS", "CMS rejected the request", null);
     }
 
     private static IntegrationException wmsDown() {

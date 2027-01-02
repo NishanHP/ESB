@@ -9,10 +9,8 @@ import lombok.NoArgsConstructor;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class PackageRequest {
-    private String packageId;
-    private String orderId;
-    private Double weight;
-    private String dimensions;
-    private String customerId;
+public class Address {
+    private String street;
+    private String city;
+    private String postalCode; // optional
 }

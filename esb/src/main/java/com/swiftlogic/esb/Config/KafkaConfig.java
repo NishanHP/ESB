@@ -127,20 +127,20 @@ public class KafkaConfig {
     }
 
     /**
-     * Packed orders: retried for as long as ROS is down, and never cancelled. Waiting here holds up the
-     * orders behind, but they all need ROS too. Any other failure puts just that order on hold.
+     * Packed orders: retried for as long as CMS or ROS is down, and never cancelled. Waiting here holds up
+     * the orders behind, but they all need both too. Any other failure puts just that order on hold.
      */
     @Bean
     public DefaultErrorHandler orderReadyErrorHandler(KafkaTemplate<String, Object> kafkaTemplate,
                                                       SagaOrchestrator sagaOrchestrator) {
         BackOff fewRetries = fewRetries();
-        ExponentialBackOff untilRosIsBack = new ExponentialBackOff(1000, 2);
-        untilRosIsBack.setMaxInterval(60_000); // well below Kafka's 5-minute limit between polls
+        ExponentialBackOff untilOutageEnds = new ExponentialBackOff(1000, 2);
+        untilOutageEnds.setMaxInterval(60_000); // well below Kafka's 5-minute limit between polls
 
         DefaultErrorHandler errorHandler = new DefaultErrorHandler(
                 new HeldOrderRecoverer(sagaOrchestrator, deadLetterPublisher(kafkaTemplate)), fewRetries);
         errorHandler.setBackOffFunction((record, exception) ->
-                IntegrationException.unwrap(exception) instanceof ServiceOutageException ? untilRosIsBack : fewRetries);
+                IntegrationException.unwrap(exception) instanceof ServiceOutageException ? untilOutageEnds : fewRetries);
         errorHandler.addNotRetryableExceptions(NonRetryableIntegrationException.class);
         return errorHandler;
     }

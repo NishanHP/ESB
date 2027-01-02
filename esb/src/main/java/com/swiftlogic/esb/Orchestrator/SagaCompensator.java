@@ -6,7 +6,7 @@ import com.swiftlogic.esb.Exceptions.IntegrationException;
 import com.swiftlogic.esb.Models.SagaState;
 import com.swiftlogic.esb.Models.SagaStatus;
 import com.swiftlogic.esb.Models.SagaStep;
-import feign.FeignException;
+import com.swiftlogic.esb.cms.CmsCancelReason;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -48,7 +48,7 @@ public class SagaCompensator {
                 && !cancel("WMS", orderId, () -> wmsAdaptorClient.cancelOrder(orderId))) {
             failures.add(SagaStatus.WMS_COMPENSATION_FAILED);
         }
-        if (!cancel("CMS", orderId, () -> cmsAdaptorClient.cancelOrder(orderId))) {
+        if (!cancel("CMS", orderId, () -> cmsAdaptorClient.cancelOrder(orderId, CmsCancelReason.ORDER_FAILED))) {
             failures.add(SagaStatus.CMS_COMPENSATION_FAILED);
         }
 
@@ -74,10 +74,7 @@ public class SagaCompensator {
             call.run();
             log.info("Cancelled order {} in {}", orderId, system);
             return true;
-        } catch (FeignException.NotFound e) {
-            log.info("Order {} was not in {}, nothing to cancel", orderId, system);
-            return true;
-        } catch (FeignException | IntegrationException e) {
+        } catch (IntegrationException e) {
             log.error("Could not cancel order {} in {}", orderId, system, e);
             return false;
         }

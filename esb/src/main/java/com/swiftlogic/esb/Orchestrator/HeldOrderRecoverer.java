@@ -25,7 +25,9 @@ public class HeldOrderRecoverer implements ConsumerRecordRecoverer {
 
         if (record.value() instanceof IntegrationMessage<?> message
                 && message.getPayload() instanceof OrderReadyEvent event && event.getOrderId() != null) {
-            sagaOrchestrator.holdRouting(event.getOrderId(), IntegrationException.unwrap(exception).getMessage());
+            Throwable cause = IntegrationException.unwrap(exception);
+            String failedStep = cause instanceof IntegrationException e ? e.getFailedStep() : "ESB";
+            sagaOrchestrator.holdRouting(event.getOrderId(), failedStep, cause.getMessage());
         }
         deadLetterPublisher.accept(record, exception);
     }

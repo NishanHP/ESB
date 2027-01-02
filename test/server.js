@@ -14,14 +14,15 @@ const producer = new KafkaProducer();
 const testOrderData = {
     orderId: 'ORDER123',
     customerId: 'CLIENT123',
-    customerName: 'John Doe',
-    customerPhone: '1234567890',
-    customerAddress: '123 Main St',
-    packages: [
-        { packageId: 'PKG1', weight: 2.5, dimensions: '10x10x10' },
+    recipient: { name: 'John Doe', phone: '0771234567' },
+    deliveryAddress: { street: '123 Main St', city: 'Matara', postalCode: '81000' },
+    items: [
+        { itemId: 'LAPTOP-1', name: 'Laptop', quantity: 1, unitPrice: 250000 },
+        { itemId: 'CABLE-1', name: 'USB-C cable', quantity: 2, unitPrice: 1500 },
     ],
+    totalAmount: 253000,
+    currency: 'LKR',
     priority: 'HIGH',
-    totalValue: 100.00,
 }
 
 // Routes for testing Kafka

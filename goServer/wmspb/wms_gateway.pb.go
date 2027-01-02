@@ -24,29 +24,30 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-type AddPackagesRequest struct {
+// The warehouse decides how to pack the items.
+type AddOrderRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	OrderId       string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
 	CustomerId    string                 `protobuf:"bytes,2,opt,name=customer_id,json=customerId,proto3" json:"customer_id,omitempty"`
-	Packages      []*PackageItem         `protobuf:"bytes,3,rep,name=packages,proto3" json:"packages,omitempty"`
+	Items         []*PickItem            `protobuf:"bytes,3,rep,name=items,proto3" json:"items,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *AddPackagesRequest) Reset() {
-	*x = AddPackagesRequest{}
+func (x *AddOrderRequest) Reset() {
+	*x = AddOrderRequest{}
 	mi := &file_wms_gateway_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *AddPackagesRequest) String() string {
+func (x *AddOrderRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*AddPackagesRequest) ProtoMessage() {}
+func (*AddOrderRequest) ProtoMessage() {}
 
-func (x *AddPackagesRequest) ProtoReflect() protoreflect.Message {
+func (x *AddOrderRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_wms_gateway_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -58,55 +59,55 @@ func (x *AddPackagesRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use AddPackagesRequest.ProtoReflect.Descriptor instead.
-func (*AddPackagesRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use AddOrderRequest.ProtoReflect.Descriptor instead.
+func (*AddOrderRequest) Descriptor() ([]byte, []int) {
 	return file_wms_gateway_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *AddPackagesRequest) GetOrderId() string {
+func (x *AddOrderRequest) GetOrderId() string {
 	if x != nil {
 		return x.OrderId
 	}
 	return ""
 }
 
-func (x *AddPackagesRequest) GetCustomerId() string {
+func (x *AddOrderRequest) GetCustomerId() string {
 	if x != nil {
 		return x.CustomerId
 	}
 	return ""
 }
 
-func (x *AddPackagesRequest) GetPackages() []*PackageItem {
+func (x *AddOrderRequest) GetItems() []*PickItem {
 	if x != nil {
-		return x.Packages
+		return x.Items
 	}
 	return nil
 }
 
-type PackageItem struct {
+type PickItem struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	PackageId     string                 `protobuf:"bytes,1,opt,name=package_id,json=packageId,proto3" json:"package_id,omitempty"`
-	Weight        *float64               `protobuf:"fixed64,2,opt,name=weight,proto3,oneof" json:"weight,omitempty"`
-	Dimensions    *string                `protobuf:"bytes,3,opt,name=dimensions,proto3,oneof" json:"dimensions,omitempty"`
+	ItemId        string                 `protobuf:"bytes,1,opt,name=item_id,json=itemId,proto3" json:"item_id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Quantity      int32                  `protobuf:"varint,3,opt,name=quantity,proto3" json:"quantity,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *PackageItem) Reset() {
-	*x = PackageItem{}
+func (x *PickItem) Reset() {
+	*x = PickItem{}
 	mi := &file_wms_gateway_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *PackageItem) String() string {
+func (x *PickItem) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*PackageItem) ProtoMessage() {}
+func (*PickItem) ProtoMessage() {}
 
-func (x *PackageItem) ProtoReflect() protoreflect.Message {
+func (x *PickItem) ProtoReflect() protoreflect.Message {
 	mi := &file_wms_gateway_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -118,52 +119,52 @@ func (x *PackageItem) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use PackageItem.ProtoReflect.Descriptor instead.
-func (*PackageItem) Descriptor() ([]byte, []int) {
+// Deprecated: Use PickItem.ProtoReflect.Descriptor instead.
+func (*PickItem) Descriptor() ([]byte, []int) {
 	return file_wms_gateway_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *PackageItem) GetPackageId() string {
+func (x *PickItem) GetItemId() string {
 	if x != nil {
-		return x.PackageId
+		return x.ItemId
 	}
 	return ""
 }
 
-func (x *PackageItem) GetWeight() float64 {
-	if x != nil && x.Weight != nil {
-		return *x.Weight
+func (x *PickItem) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *PickItem) GetQuantity() int32 {
+	if x != nil {
+		return x.Quantity
 	}
 	return 0
 }
 
-func (x *PackageItem) GetDimensions() string {
-	if x != nil && x.Dimensions != nil {
-		return *x.Dimensions
-	}
-	return ""
-}
-
-type AddPackagesResponse struct {
+type AddOrderResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *AddPackagesResponse) Reset() {
-	*x = AddPackagesResponse{}
+func (x *AddOrderResponse) Reset() {
+	*x = AddOrderResponse{}
 	mi := &file_wms_gateway_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *AddPackagesResponse) String() string {
+func (x *AddOrderResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*AddPackagesResponse) ProtoMessage() {}
+func (*AddOrderResponse) ProtoMessage() {}
 
-func (x *AddPackagesResponse) ProtoReflect() protoreflect.Message {
+func (x *AddOrderResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_wms_gateway_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -175,8 +176,8 @@ func (x *AddPackagesResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use AddPackagesResponse.ProtoReflect.Descriptor instead.
-func (*AddPackagesResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use AddOrderResponse.ProtoReflect.Descriptor instead.
+func (*AddOrderResponse) Descriptor() ([]byte, []int) {
 	return file_wms_gateway_proto_rawDescGZIP(), []int{2}
 }
 
@@ -263,6 +264,7 @@ func (*CancelOrderResponse) Descriptor() ([]byte, []int) {
 type OrderReadyRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	OrderId       string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	Packages      []*PackedParcel        `protobuf:"bytes,2,rep,name=packages,proto3" json:"packages,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -304,6 +306,73 @@ func (x *OrderReadyRequest) GetOrderId() string {
 	return ""
 }
 
+func (x *OrderReadyRequest) GetPackages() []*PackedParcel {
+	if x != nil {
+		return x.Packages
+	}
+	return nil
+}
+
+type PackedParcel struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PackageId     string                 `protobuf:"bytes,1,opt,name=package_id,json=packageId,proto3" json:"package_id,omitempty"`
+	WeightKg      float64                `protobuf:"fixed64,2,opt,name=weight_kg,json=weightKg,proto3" json:"weight_kg,omitempty"`
+	Dimensions    string                 `protobuf:"bytes,3,opt,name=dimensions,proto3" json:"dimensions,omitempty"` // in cm, such as 40x30x10
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PackedParcel) Reset() {
+	*x = PackedParcel{}
+	mi := &file_wms_gateway_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PackedParcel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PackedParcel) ProtoMessage() {}
+
+func (x *PackedParcel) ProtoReflect() protoreflect.Message {
+	mi := &file_wms_gateway_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PackedParcel.ProtoReflect.Descriptor instead.
+func (*PackedParcel) Descriptor() ([]byte, []int) {
+	return file_wms_gateway_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *PackedParcel) GetPackageId() string {
+	if x != nil {
+		return x.PackageId
+	}
+	return ""
+}
+
+func (x *PackedParcel) GetWeightKg() float64 {
+	if x != nil {
+		return x.WeightKg
+	}
+	return 0
+}
+
+func (x *PackedParcel) GetDimensions() string {
+	if x != nil {
+		return x.Dimensions
+	}
+	return ""
+}
+
 type OrderReadyResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -312,7 +381,7 @@ type OrderReadyResponse struct {
 
 func (x *OrderReadyResponse) Reset() {
 	*x = OrderReadyResponse{}
-	mi := &file_wms_gateway_proto_msgTypes[6]
+	mi := &file_wms_gateway_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -324,7 +393,7 @@ func (x *OrderReadyResponse) String() string {
 func (*OrderReadyResponse) ProtoMessage() {}
 
 func (x *OrderReadyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_wms_gateway_proto_msgTypes[6]
+	mi := &file_wms_gateway_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -337,38 +406,41 @@ func (x *OrderReadyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderReadyResponse.ProtoReflect.Descriptor instead.
 func (*OrderReadyResponse) Descriptor() ([]byte, []int) {
-	return file_wms_gateway_proto_rawDescGZIP(), []int{6}
+	return file_wms_gateway_proto_rawDescGZIP(), []int{7}
 }
 
 var File_wms_gateway_proto protoreflect.FileDescriptor
 
 const file_wms_gateway_proto_rawDesc = "" +
 	"\n" +
-	"\x11wms_gateway.proto\x12\x15swiftlogistics.wms.v1\"\x90\x01\n" +
-	"\x12AddPackagesRequest\x12\x19\n" +
+	"\x11wms_gateway.proto\x12\x15swiftlogistics.wms.v1\"\x84\x01\n" +
+	"\x0fAddOrderRequest\x12\x19\n" +
 	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x1f\n" +
 	"\vcustomer_id\x18\x02 \x01(\tR\n" +
-	"customerId\x12>\n" +
-	"\bpackages\x18\x03 \x03(\v2\".swiftlogistics.wms.v1.PackageItemR\bpackages\"\x88\x01\n" +
-	"\vPackageItem\x12\x1d\n" +
-	"\n" +
-	"package_id\x18\x01 \x01(\tR\tpackageId\x12\x1b\n" +
-	"\x06weight\x18\x02 \x01(\x01H\x00R\x06weight\x88\x01\x01\x12#\n" +
-	"\n" +
-	"dimensions\x18\x03 \x01(\tH\x01R\n" +
-	"dimensions\x88\x01\x01B\t\n" +
-	"\a_weightB\r\n" +
-	"\v_dimensions\"\x15\n" +
-	"\x13AddPackagesResponse\"/\n" +
+	"customerId\x125\n" +
+	"\x05items\x18\x03 \x03(\v2\x1f.swiftlogistics.wms.v1.PickItemR\x05items\"S\n" +
+	"\bPickItem\x12\x17\n" +
+	"\aitem_id\x18\x01 \x01(\tR\x06itemId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
+	"\bquantity\x18\x03 \x01(\x05R\bquantity\"\x12\n" +
+	"\x10AddOrderResponse\"/\n" +
 	"\x12CancelOrderRequest\x12\x19\n" +
 	"\border_id\x18\x01 \x01(\tR\aorderId\"\x15\n" +
-	"\x13CancelOrderResponse\".\n" +
+	"\x13CancelOrderResponse\"o\n" +
 	"\x11OrderReadyRequest\x12\x19\n" +
-	"\border_id\x18\x01 \x01(\tR\aorderId\"\x14\n" +
-	"\x12OrderReadyResponse2\xd8\x01\n" +
+	"\border_id\x18\x01 \x01(\tR\aorderId\x12?\n" +
+	"\bpackages\x18\x02 \x03(\v2#.swiftlogistics.wms.v1.PackedParcelR\bpackages\"j\n" +
+	"\fPackedParcel\x12\x1d\n" +
 	"\n" +
-	"WmsGateway\x12d\n" +
-	"\vAddPackages\x12).swiftlogistics.wms.v1.AddPackagesRequest\x1a*.swiftlogistics.wms.v1.AddPackagesResponse\x12d\n" +
+	"package_id\x18\x01 \x01(\tR\tpackageId\x12\x1b\n" +
+	"\tweight_kg\x18\x02 \x01(\x01R\bweightKg\x12\x1e\n" +
+	"\n" +
+	"dimensions\x18\x03 \x01(\tR\n" +
+	"dimensions\"\x14\n" +
+	"\x12OrderReadyResponse2\xcf\x01\n" +
+	"\n" +
+	"WmsGateway\x12[\n" +
+	"\bAddOrder\x12&.swiftlogistics.wms.v1.AddOrderRequest\x1a'.swiftlogistics.wms.v1.AddOrderResponse\x12d\n" +
 	"\vCancelOrder\x12).swiftlogistics.wms.v1.CancelOrderRequest\x1a*.swiftlogistics.wms.v1.CancelOrderResponse2t\n" +
 	"\x0fWarehouseEvents\x12a\n" +
 	"\n" +
@@ -387,29 +459,31 @@ func file_wms_gateway_proto_rawDescGZIP() []byte {
 	return file_wms_gateway_proto_rawDescData
 }
 
-var file_wms_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_wms_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_wms_gateway_proto_goTypes = []any{
-	(*AddPackagesRequest)(nil),  // 0: swiftlogistics.wms.v1.AddPackagesRequest
-	(*PackageItem)(nil),         // 1: swiftlogistics.wms.v1.PackageItem
-	(*AddPackagesResponse)(nil), // 2: swiftlogistics.wms.v1.AddPackagesResponse
+	(*AddOrderRequest)(nil),     // 0: swiftlogistics.wms.v1.AddOrderRequest
+	(*PickItem)(nil),            // 1: swiftlogistics.wms.v1.PickItem
+	(*AddOrderResponse)(nil),    // 2: swiftlogistics.wms.v1.AddOrderResponse
 	(*CancelOrderRequest)(nil),  // 3: swiftlogistics.wms.v1.CancelOrderRequest
 	(*CancelOrderResponse)(nil), // 4: swiftlogistics.wms.v1.CancelOrderResponse
 	(*OrderReadyRequest)(nil),   // 5: swiftlogistics.wms.v1.OrderReadyRequest
-	(*OrderReadyResponse)(nil),  // 6: swiftlogistics.wms.v1.OrderReadyResponse
+	(*PackedParcel)(nil),        // 6: swiftlogistics.wms.v1.PackedParcel
+	(*OrderReadyResponse)(nil),  // 7: swiftlogistics.wms.v1.OrderReadyResponse
 }
 var file_wms_gateway_proto_depIdxs = []int32{
-	1, // 0: swiftlogistics.wms.v1.AddPackagesRequest.packages:type_name -> swiftlogistics.wms.v1.PackageItem
-	0, // 1: swiftlogistics.wms.v1.WmsGateway.AddPackages:input_type -> swiftlogistics.wms.v1.AddPackagesRequest
-	3, // 2: swiftlogistics.wms.v1.WmsGateway.CancelOrder:input_type -> swiftlogistics.wms.v1.CancelOrderRequest
-	5, // 3: swiftlogistics.wms.v1.WarehouseEvents.OrderReady:input_type -> swiftlogistics.wms.v1.OrderReadyRequest
-	2, // 4: swiftlogistics.wms.v1.WmsGateway.AddPackages:output_type -> swiftlogistics.wms.v1.AddPackagesResponse
-	4, // 5: swiftlogistics.wms.v1.WmsGateway.CancelOrder:output_type -> swiftlogistics.wms.v1.CancelOrderResponse
-	6, // 6: swiftlogistics.wms.v1.WarehouseEvents.OrderReady:output_type -> swiftlogistics.wms.v1.OrderReadyResponse
-	4, // [4:7] is the sub-list for method output_type
-	1, // [1:4] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	1, // 0: swiftlogistics.wms.v1.AddOrderRequest.items:type_name -> swiftlogistics.wms.v1.PickItem
+	6, // 1: swiftlogistics.wms.v1.OrderReadyRequest.packages:type_name -> swiftlogistics.wms.v1.PackedParcel
+	0, // 2: swiftlogistics.wms.v1.WmsGateway.AddOrder:input_type -> swiftlogistics.wms.v1.AddOrderRequest
+	3, // 3: swiftlogistics.wms.v1.WmsGateway.CancelOrder:input_type -> swiftlogistics.wms.v1.CancelOrderRequest
+	5, // 4: swiftlogistics.wms.v1.WarehouseEvents.OrderReady:input_type -> swiftlogistics.wms.v1.OrderReadyRequest
+	2, // 5: swiftlogistics.wms.v1.WmsGateway.AddOrder:output_type -> swiftlogistics.wms.v1.AddOrderResponse
+	4, // 6: swiftlogistics.wms.v1.WmsGateway.CancelOrder:output_type -> swiftlogistics.wms.v1.CancelOrderResponse
+	7, // 7: swiftlogistics.wms.v1.WarehouseEvents.OrderReady:output_type -> swiftlogistics.wms.v1.OrderReadyResponse
+	5, // [5:8] is the sub-list for method output_type
+	2, // [2:5] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_wms_gateway_proto_init() }
@@ -417,14 +491,13 @@ func file_wms_gateway_proto_init() {
 	if File_wms_gateway_proto != nil {
 		return
 	}
-	file_wms_gateway_proto_msgTypes[1].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_wms_gateway_proto_rawDesc), len(file_wms_gateway_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
